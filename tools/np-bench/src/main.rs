@@ -7,6 +7,7 @@
 //! np-bench gate-share [--window-secs N]
 //! np-bench spec-time <インスタンスのファイル>...
 //! np-bench header
+//! np-bench coverage-data [<出力のフォルダ>]
 //! ```
 #![forbid(unsafe_code)]
 
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use kumiko::spec::{Assignment, evaluate};
-use nested_partition::{NestedPartition, model};
+use nested_partition::{NestedPartition, instance, model};
 use np_bench::record::{Arm, HEADER, Record};
 use np_bench::{Setting, bare, foundation, gate_share, load_instance, measure};
 
@@ -25,7 +26,8 @@ const USAGE: &str = "使い方:
   np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>]
   np-bench gate-share [--window-secs N]
   np-bench spec-time <インスタンスのファイル>...
-  np-bench header";
+  np-bench header
+  np-bench coverage-data [<出力のフォルダ>]";
 
 fn main() -> ExitCode {
     std::hint::black_box(pad::filler::<0>(std::hint::black_box(1)));
@@ -41,6 +43,8 @@ fn main() -> ExitCode {
         ["measure", ref rest @ ..] => measure::measure(rest),
         ["gate-share", ref rest @ ..] => gate_share::gate_share(rest),
         ["spec-time", ref files @ ..] if !files.is_empty() => spec_time(files),
+        ["coverage-data"] => write_coverage_data(&instance::data_path("coverage")),
+        ["coverage-data", dir] => write_coverage_data(Path::new(dir)),
         ["header"] => {
             println!("{HEADER}");
             Ok(())
@@ -54,6 +58,14 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// 題材の網羅のデータを書き出す。作り方は `np_bench::coverage_data` にある。
+fn write_coverage_data(dir: &Path) -> Result<(), String> {
+    for path in np_bench::coverage_data::write_all(dir)? {
+        println!("{path}");
+    }
+    Ok(())
 }
 
 fn number(label: &str, text: &str) -> Result<u64, String> {

@@ -263,6 +263,16 @@ impl Hand {
             inst.alloy.iter().all(|&alloy| alloy < 32),
             "hand: 合金の番号は 31 まで"
         );
+        // 取り数の行を「注文 × 3 + 取り数 − 1」で引くので、表がその並びでないインスタンスは、仕様と違う行を引く。
+        let per_order = JOUTORI_MAX as usize;
+        assert!(
+            inst.vo_types == orders * per_order
+                && (0..inst.vo_types).all(|vo| {
+                    inst.vo_order[vo] == vo / per_order
+                        && inst.vo_joutori[vo] == (vo % per_order) as i64 + 1
+                }),
+            "hand: 取り数の表は、注文ごとに取り数 1・2・3 の 3 行が、この順に並ぶ形だけ"
+        );
         let cant_mask = |m: &[i64]| -> Vec<u64> {
             (0..orders)
                 .map(|o| {
