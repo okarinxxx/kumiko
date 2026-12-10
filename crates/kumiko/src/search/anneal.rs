@@ -8,6 +8,7 @@ use super::evaluator::Evaluator;
 use super::rng::Rng;
 use super::stats::{Checking, FullEvaluations, Improvement, MoveStats, Sampling, Stats};
 use crate::check::{Check, Finding};
+use crate::provenance::{Disclosure, Provenance};
 use crate::solve::{Gate, Rejection, Verdict, Verified};
 use crate::spec::{Assignment, AssignmentError};
 
@@ -57,6 +58,8 @@ pub enum End {
 
 /// 焼きなましの結果。[`Display`](fmt::Display) で、人が読む文になる。
 ///
+/// 文の先頭に、来歴の節 ([`Disclosure`]) が付く。評価器の記録は、[`Report::with_provenance`] で付ける。
+/// 付けなければ、記録に由来する項目は、全て「不明」と出る。
 ///
 /// 最良解は持たない。関門が持つ ([`Outcome::best`](crate::solve::Outcome::best))。
 #[derive(Debug, Clone)]
@@ -66,6 +69,8 @@ pub struct Report {
     pub stats: Stats,
     /// この探索が、評価器の試行を仕様と比べた範囲。
     pub checking: Checking,
+    /// 評価器の来歴の記録。付けていなければ `None`。
+    pub provenance: Option<Provenance>,
 }
 
 impl Report {
@@ -77,7 +82,26 @@ impl Report {
             End::Completed | End::OutOfBudget => None,
         }
     }
+
+    /// 評価器の来歴の記録を付ける。文の先頭の来歴の節に出る。評価器の口 ([`Evaluator`]) は、記録を受け取らない。
+    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = Some(provenance);
+        self
+    }
+
+    /// 来歴の節。文の先頭に出るものと同じ。
+    #[must_use]
+    pub fn disclosure(&self) -> Disclosure<'_> {
+        Disclosure {
+            solver: SOLVER_NAME,
+            checking: self.checking,
+            provenance: self.provenance.as_ref(),
+        }
+    }
 }
+
+/// 来歴の節に出す、求解の名前。
+const SOLVER_NAME: &str = "焼きなまし (評価器を差す既定の求解)";
 
 /// 誤りで止める。`trial` は何試行目の処理中か (0 は初期解)。
 struct Halt {
@@ -552,6 +576,7 @@ pub fn anneal<E: Evaluator>(gate: &mut Gate<'_>, evaluator: &mut E, config: &Con
             elapsed: started.elapsed(),
         },
         checking,
+        provenance: None,
     }
 }
 
@@ -588,6 +613,7 @@ impl std::error::Error for Stop {}
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}\n\n", self.disclosure())?;
         match &self.end {
             End::Completed => writeln!(f, "焼きなまし: 全ての段を回し終えました。")?,
             End::OutOfBudget => writeln!(

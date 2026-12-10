@@ -312,10 +312,11 @@ fn the_report_text_lists_every_move_kind_and_the_best_history() {
         assert!(text.contains(&line), "{line:?} が無い:\n{text}");
     }
     assert!(
-        text.starts_with(
-            "焼きなまし: 全ての段を回し終えました。
-"
-        ),
+        text.starts_with("来歴 (この探索の評価器が通した検査)\n"),
+        "文の先頭は来歴の節:\n{text}"
+    );
+    assert!(
+        text.contains("\n焼きなまし: 全ての段を回し終えました。\n"),
         "{text}"
     );
     // 最良解は焼きなましの結果にではなく、関門が持つ解の文 (求解の結果) に出る。

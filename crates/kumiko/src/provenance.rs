@@ -12,11 +12,13 @@
 //! 評価器のクレートが記録を読む関数を持ち (`include_str!` で埋めた文を [`Provenance::parse`] で読む)、
 //! 求解の報告へ [`Report::with_provenance`](crate::search::Report::with_provenance) で付ける。
 
+mod section;
 mod text;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use section::Disclosure;
 pub use text::ParseError;
 
 use text::{Entry, Value, quote};
