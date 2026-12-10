@@ -125,6 +125,30 @@ struct Declaration {
     classification: Option<String>,
 }
 
+/// パッケージの根からの相対のパスを、`/` 区切りで、`.` と `..` を畳んだ形にする。
+/// 同じファイルの書き方の違い (`src/a.rs` と `./src/a.rs`) を見分けるため。
+fn normalize_file(file: &str) -> Result<String, String> {
+    let unified = file.replace('\\', "/");
+    if unified.starts_with('/') || unified.as_bytes().get(1) == Some(&b':') {
+        return Err(format!(
+            "{file} は絶対のパスです。パッケージの根からの相対で書いてください"
+        ));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in unified.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.pop().is_some() => {}
+            ".." => return Err(format!("{file} はパッケージの外を指しています")),
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return Err(format!("{file} はファイルを指していません"));
+    }
+    Ok(parts.join("/"))
+}
+
 fn declaration(package: &Value) -> Result<Declaration, String> {
     let name = package["name"].as_str().unwrap_or("?");
     let missing = |what: &str| format!("パッケージ {name}: {what}\n\n{DECLARATION_HELP}");
@@ -132,17 +156,25 @@ fn declaration(package: &Value) -> Result<Declaration, String> {
     if section.is_null() {
         return Err(missing("[package.metadata.kumiko.mutation] がありません。"));
     }
-    let files: Vec<String> = section["files"]
+    let declared: Vec<&str> = section["files"]
         .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f.as_str().map(str::to_string))
-                .collect()
-        })
+        .map(|files| files.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    if files.is_empty() {
+    if declared.is_empty() {
         return Err(missing("mutation.files が無いか、空です。"));
+    }
+    let mut files: Vec<String> = Vec::new();
+    let mut first_spelling: BTreeMap<String, &str> = BTreeMap::new();
+    for &file in &declared {
+        let normalized = normalize_file(file)
+            .map_err(|e| format!("パッケージ {name}: mutation.files の {e}"))?;
+        if let Some(first) = first_spelling.insert(normalized.clone(), file) {
+            // 黙って 1 つにすると、書き方の違うほうが埋まらないまま、変異が生き残りに数えられる。
+            return Err(format!(
+                "パッケージ {name}: mutation.files に同じファイルが 2 回あります: `{first}` と `{file}` はどちらも {normalized} です。1 つにしてください"
+            ));
+        }
+        files.push(normalized);
     }
     let test = section["test"]
         .as_str()
@@ -647,4 +679,49 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn package(files: &[&str]) -> Value {
+        json!({
+            "name": "p",
+            "metadata": {"kumiko": {"mutation": {"files": files, "test": "checks"}}},
+        })
+    }
+
+    #[test]
+    fn the_same_file_spelled_two_ways_is_an_error_and_not_silently_merged() {
+        for (a, b) in [
+            ("src/a.rs", "./src/a.rs"),
+            ("src/a.rs", "src\\a.rs"),
+            ("src/a.rs", "src/x/../a.rs"),
+            ("src/a.rs", "src//a.rs"),
+        ] {
+            let error = declaration(&package(&[a, b])).err().unwrap();
+            assert!(
+                error.contains("同じファイルが 2 回あります")
+                    && error.contains(a)
+                    && error.contains(b),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn files_are_kept_in_their_normalized_form() {
+        let decl = declaration(&package(&["./src/a.rs", "src\\b.rs", "src/c/../c.rs"])).unwrap();
+        assert_eq!(decl.files, ["src/a.rs", "src/b.rs", "src/c.rs"]);
+    }
+
+    #[test]
+    fn files_outside_the_package_or_absolute_are_rejected() {
+        for bad in ["../x.rs", "/etc/x.rs", "C:/x.rs", ".", ""] {
+            assert!(declaration(&package(&[bad])).is_err(), "{bad}");
+        }
+    }
 }
