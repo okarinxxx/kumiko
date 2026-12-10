@@ -73,6 +73,52 @@ fn removing_a_pruning_condition_only_slows_the_search_and_is_not_counted_as_dete
 }
 
 #[test]
+fn a_run_that_aborts_without_a_test_name_is_rerun_alone_and_counted_outside_the_name_table() {
+    let out = &pruning().stdout;
+    // fib の `n - 1` を `n + 1` にすると、再帰が止まらずスタックがあふれる。落ちたテストの名前は取れない。
+    assert!(out.contains("- 異常終了 2 個:"), "{out}");
+    assert!(
+        out.contains("並列で時間切れか異常終了になった 5 個を、単独で上限 1.5 秒にして走らせ直した。0 個は時間切れでも異常終了でもなくなり、残り 5 個は同じだった"),
+        "{out}"
+    );
+    let names: Vec<&str> = out
+        .lines()
+        .skip_while(|l| !l.starts_with("## テストの名前ごとの検出"))
+        .skip(1)
+        .take_while(|l| !l.starts_with("## "))
+        .filter(|l| l.starts_with('|'))
+        .collect();
+    assert!(names.iter().any(|row| row.contains("`g3_fib`")), "{out}");
+    assert!(names.iter().all(|row| !row.contains("異常終了")), "{out}");
+}
+
+#[test]
+fn a_check_that_fails_only_when_run_in_parallel_stops_the_tool_without_a_rate() {
+    let out = out_dir("racy");
+    let _ = fs::remove_dir_all(&out);
+    let manifest = fixture("racy").join("Cargo.toml");
+    let output = tool(&[
+        "-p",
+        "racy",
+        "--manifest-path",
+        manifest.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+        "--jobs",
+        "4",
+    ]);
+    let stdout = text(&output);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stdout.contains("検査が並列で安定しません"), "{stdout}");
+    assert!(
+        stdout.contains("落ちたテスト: g2_a_file_shared_between_runs"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("## 検出率"), "{stdout}");
+    assert!(!out.join("report.md").exists());
+}
+
+#[test]
 fn a_timeout_classified_as_diverges_is_counted_and_as_equivalent_leaves_the_denominator() {
     let out = &pruning().stdout;
     let class_of = |needle: &str| {

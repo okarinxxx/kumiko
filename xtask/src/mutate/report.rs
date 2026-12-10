@@ -109,6 +109,8 @@ struct Counts {
     survived: usize,
     timed_out: usize,
     compile_fail: usize,
+    /// 検出のうち、落ちたテストの名前が取れなかったもの。
+    aborted: usize,
 }
 
 impl Counts {
@@ -116,6 +118,10 @@ impl Counts {
         self.total += 1;
         match verdict {
             Verdict::Detected(_) => self.detected += 1,
+            Verdict::Aborted => {
+                self.detected += 1;
+                self.aborted += 1;
+            }
             Verdict::Survived => self.survived += 1,
             Verdict::TimedOut => self.timed_out += 1,
             Verdict::CompileFail => self.compile_fail += 1,
@@ -256,7 +262,12 @@ pub fn render(input: &Input<'_>) -> Rendered {
     }
     let _ = writeln!(
         out,
-        "\n(時間切れ {} 個は、どのテストが捕まえたか分からないので入れていません)",
+        "\n- 異常終了 {} 個: 落ちたテストの名前が取れない落ち方 (スタックあふれなど)。単独で走らせ直しても同じだったので、検出に数えるが、この表には入れていません",
+        totals.aborted
+    );
+    let _ = writeln!(
+        out,
+        "- 時間切れ {} 個は、検出に数えないので、この表にも入れていません",
         totals.timed_out
     );
 
@@ -284,7 +295,7 @@ pub fn render(input: &Input<'_>) -> Rendered {
     if input.rerun.count > 0 {
         let _ = writeln!(
             out,
-            "- 並列で時間切れになった {} 個を、単独で上限 {:.1} 秒にして走らせ直した。{} 個は終わり、残り {} 個が時間切れ",
+            "- 並列で時間切れか異常終了になった {} 個を、単独で上限 {:.1} 秒にして走らせ直した。{} 個は時間切れでも異常終了でもなくなり、残り {} 個は同じだった",
             input.rerun.count,
             input.rerun.limit.as_secs_f64(),
             input.rerun.resolved,

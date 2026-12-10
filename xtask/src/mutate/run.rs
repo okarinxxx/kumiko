@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::Verdict;
+
 pub struct Diagnostic {
     /// 主の範囲を先頭に、ワークスペースの根からの相対のファイル名とバイトの範囲。
     pub spans: Vec<(String, Range<usize>)>,
@@ -184,20 +186,43 @@ pub fn run_all(
     Ok(results)
 }
 
-/// 並列で時間切れになった変異を、単独で走らせ直すときの、上限の倍率。
+/// 並列で時間切れか異常終了になった変異を、単独で走らせ直すときの、上限の倍率。
 const RERUN_FACTOR: u32 = 3;
 
 pub struct Rerun {
     /// 走らせ直した数。
     pub count: usize,
-    /// そのうち、時間切れにならずに終わった数。
+    /// そのうち、時間切れでも異常終了でもなくなった数。
     pub resolved: usize,
     pub limit: Duration,
 }
 
-/// 並列で時間切れになった変異を、並列が終わった後に、単独で、上限を 3 倍にして走らせ直す。
-/// 負荷で遅れただけの変異を、時間切れから外すため。結果は `results` の中で置き換える。
-pub fn rerun_timeouts(
+/// 変異の番号の並びに、変異なしの対照 (番号 0) を `count` 個、等間隔で混ぜる。
+/// 並列の実行のあいだじゅう、対照が変異と同じ作業ディレクトリで走るようにする。
+pub fn with_controls(ids: &[u32], count: usize) -> Vec<u32> {
+    let total = ids.len() + count;
+    let mut work = Vec::with_capacity(total);
+    let mut rest = ids.iter().copied();
+    let mut placed = 0;
+    for position in 0..total {
+        if placed < count && position == placed * total / count {
+            work.push(0);
+            placed += 1;
+        } else {
+            work.extend(rest.next());
+        }
+    }
+    work
+}
+
+/// 落ちたが、落ちたテストの名前が取れない (スタックあふれ・強制終了など)。
+fn aborted(outcome: &Outcome) -> bool {
+    !outcome.timed_out && !outcome.exited_ok && failed_tests(&outcome.stdout).is_empty()
+}
+
+/// 並列で時間切れか異常終了になった変異は、並列の競合や負荷のせいかもしれない。
+/// 並列が終わった後に、単独で、上限を 3 倍にして走らせ直す。結果は `results` の中で置き換える。
+pub fn rerun_doubtful(
     exe: &Path,
     cwd: &Path,
     results: &mut [(u32, Outcome)],
@@ -208,16 +233,39 @@ pub fn rerun_timeouts(
         resolved: 0,
         limit: timeout * RERUN_FACTOR,
     };
-    for (id, outcome) in results.iter_mut().filter(|entry| entry.1.timed_out) {
+    for (id, outcome) in results
+        .iter_mut()
+        .filter(|entry| entry.1.timed_out || aborted(&entry.1))
+    {
         eprintln!(
-            "  時間切れの変異 {id} を、単独で上限 {:.1} 秒にして走らせ直します",
+            "  変異 {id} は並列で{}。単独で上限 {:.1} 秒にして走らせ直します",
+            if outcome.timed_out {
+                "時間切れでした"
+            } else {
+                "異常終了しました"
+            },
             rerun.limit.as_secs_f64()
         );
         *outcome = run_once(exe, cwd, *id, rerun.limit)?;
         rerun.count += 1;
-        rerun.resolved += usize::from(!outcome.timed_out);
+        rerun.resolved += usize::from(!outcome.timed_out && !aborted(outcome));
     }
     Ok(rerun)
+}
+
+pub fn verdict_of(outcome: &Outcome) -> Verdict {
+    if outcome.timed_out {
+        Verdict::TimedOut
+    } else if outcome.exited_ok {
+        Verdict::Survived
+    } else {
+        let names = failed_tests(&outcome.stdout);
+        if names.is_empty() {
+            Verdict::Aborted
+        } else {
+            Verdict::Detected(names)
+        }
+    }
 }
 
 /// libtest の `test 名前 ... FAILED` の行から、落ちたテストの名前を取る。
@@ -248,6 +296,17 @@ pub fn test_count(stdout: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_are_spread_evenly_among_the_mutants() {
+        assert_eq!(
+            with_controls(&[1, 2, 3, 4, 5, 6], 3),
+            [0, 1, 2, 0, 3, 4, 0, 5, 6]
+        );
+        assert_eq!(with_controls(&[1, 2], 4), [0, 0, 1, 0, 0, 2]);
+        assert_eq!(with_controls(&[], 2), [0, 0]);
+        assert_eq!(with_controls(&[7, 8], 0), [7, 8]);
+    }
 
     #[test]
     fn libtest_output_is_read() {

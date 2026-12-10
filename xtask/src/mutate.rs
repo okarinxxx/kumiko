@@ -29,6 +29,9 @@ pub struct Site {
 pub enum Verdict {
     /// テストが 1 つ以上落ちた。落ちたテストの名前。
     Detected(Vec<String>),
+    /// 落ちたが、落ちたテストの名前が取れない (スタックあふれ・強制終了など)。
+    /// 単独で走らせ直しても同じだった。検出に数える。
+    Aborted,
     Survived,
     /// 並列でも、単独で上限を 3 倍にしても終わらなかった。検出に数えない。
     /// 分類が `diverges` (終わらなくなる) のときだけ数える。
@@ -326,6 +329,36 @@ fn tail(text: &str, lines: usize) -> String {
     )
 }
 
+/// 並列の中の対照が落ちたとき、検査が並列で安定しないと止まる文。
+fn unstable_in_parallel(controls: &[(u32, run::Outcome)], jobs: usize) -> Option<String> {
+    let failed: Vec<&run::Outcome> = controls
+        .iter()
+        .map(|(_, outcome)| outcome)
+        .filter(|outcome| outcome.timed_out || !outcome.exited_ok)
+        .collect();
+    let first = failed.first()?;
+    let reason = if first.timed_out {
+        "時間切れ".to_string()
+    } else {
+        let names = run::failed_tests(&first.stdout);
+        if names.is_empty() {
+            "異常終了".to_string()
+        } else {
+            format!("落ちたテスト: {}", names.join(", "))
+        }
+    };
+    Some(format!(
+        "検査が並列で安定しません。変異なしの対照を、{jobs} 並列の実行の中に {} 個混ぜたところ、{} 個が落ちました ({reason})。\n\
+         並列で落ちた実行を「変異を検出した」と数えてよいか分からないので、割合は出しません。\n\
+         検査が同じファイル・ポート・環境変数などを共有していないか確かめてください。\n\
+         --jobs を減らすと収まるかも確かめてください。\n\
+         落ちた対照の出力の末尾:\n{}",
+        controls.len(),
+        failed.len(),
+        tail(&first.stdout, 30)
+    ))
+}
+
 fn default_jobs() -> usize {
     std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
 }
@@ -539,35 +572,32 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         .collect();
     let jobs = args.jobs.unwrap_or_else(default_jobs);
     eprintln!(
-        "変異 {} 個を {jobs} 並列で走らせます (1 つの上限 {:.1} 秒)",
+        "変異 {} 個を {jobs} 並列で走らせます (1 つの上限 {:.1} 秒。対照 {jobs} 個を混ぜます)",
         ids.len(),
         timeout.as_secs_f64()
     );
-    let total = ids.len();
-    let mut results = run::run_all(&exe, &package_ws, &ids, jobs, timeout, |done| {
+    // 並列の実行の中に、変異なしの対照を並列数と同じ数だけ混ぜる。
+    // 並列の競合で落ちる検査は、対照も落ちるので、落ちた実行を検出と読まずに済む。
+    let work = run::with_controls(&ids, jobs);
+    let total = work.len();
+    let mut results = run::run_all(&exe, &package_ws, &work, jobs, timeout, |done| {
         if done % 50 == 0 || done == total {
             eprintln!("  {done} / {total}");
         }
     })?;
-    let rerun = run::rerun_timeouts(&exe, &package_ws, &mut results, timeout)?;
+    let split = results.partition_point(|(id, _)| *id == 0);
+    let controls: Vec<(u32, run::Outcome)> = results.drain(..split).collect();
+    if let Some(message) = unstable_in_parallel(&controls, jobs) {
+        return Err(message);
+    }
+    let rerun = run::rerun_doubtful(&exe, &package_ws, &mut results, timeout)?;
 
     let mut verdicts: BTreeMap<u32, Verdict> = BTreeMap::new();
     for id in &excluded {
         verdicts.insert(*id, Verdict::CompileFail);
     }
     for (id, outcome) in results {
-        let verdict = if outcome.timed_out {
-            Verdict::TimedOut
-        } else if outcome.exited_ok {
-            Verdict::Survived
-        } else {
-            let mut names = run::failed_tests(&outcome.stdout);
-            if names.is_empty() {
-                names.push("(異常終了)".to_string());
-            }
-            Verdict::Detected(names)
-        };
-        verdicts.insert(id, verdict);
+        verdicts.insert(id, run::verdict_of(&outcome));
     }
 
     let groups = if args.groups.is_empty() {

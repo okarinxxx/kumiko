@@ -148,7 +148,7 @@ fn a_timeout_is_listed_and_counted_only_when_classified_as_diverging() {
     );
     assert!(
         out.contains(
-            "並列で時間切れになった 3 個を、単独で上限 1.5 秒にして走らせ直した。0 個は終わり、残り 3 個が時間切れ"
+            "並列で時間切れか異常終了になった 3 個を、単独で上限 1.5 秒にして走らせ直した。0 個は時間切れでも異常終了でもなくなり、残り 3 個は同じだった"
         ),
         "{out}"
     );
