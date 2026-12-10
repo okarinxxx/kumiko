@@ -4,8 +4,9 @@
 
 #![allow(dead_code, reason = "テストのバイナリごとに、使う部分が違う")]
 
-use kumiko::search::{Config, Evaluator, MoveKind, Rng, Trial};
-use kumiko::solve::Verified;
+use kumiko::check::Finding;
+use kumiko::search::{Config, Evaluator, MoveKind, Report, Rng, Stop, Trial};
+use kumiko::solve::{Outcome, Verified};
 use kumiko::spec::{Assignment, AssignmentError, Key, Partition, evaluate};
 
 pub use super::solve_model::*;
@@ -32,6 +33,14 @@ pub enum Fault {
     FullEvaluationIsNotFinite,
     /// 目的関数値を、関門の許容差の内 (相対 1e-10) だけ高く返す (差分でも、一からでも)。
     OffWithinTolerance,
+    /// 差分の更新を 1 か所落とす: 作業を移すとき、移った先の機械にいる作業との相性の費用を足さない。
+    DropsPairUpdate,
+    /// 負荷の上限の不等号を逆にする: どれかの機械が上限を越えていたら、実行可能と返す。
+    ReversedCapacity,
+    /// 取り消しが、決定変数と負荷は戻すが、相性の費用の合計を戻さない。
+    RollbackKeepsPairTotal,
+    /// 目的の項を落とす: 稼働の費用の項を数えない (差分でも、一からでも)。
+    DropsOpenTerm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -66,7 +75,9 @@ impl State {
     }
 
     /// 作業を 1 つ移し、合計を差分で直す。
-    fn relocate(&mut self, job: usize, to: usize) {
+    ///
+    /// `skips_join_cost` が真なら、移った先の機械にいる作業との相性の費用を足さない (誤りを入れるとき)。
+    fn relocate(&mut self, job: usize, to: usize, skips_join_cost: bool) {
         let from = self.machine_of[job];
         if from == to {
             return;
@@ -77,7 +88,7 @@ impl State {
             }
             if machine == from {
                 self.pair_total -= pair_cost(job, other);
-            } else if machine == to {
+            } else if machine == to && !skips_join_cost {
                 self.pair_total += pair_cost(job, other);
             }
         }
@@ -160,6 +171,14 @@ impl Shop {
         self.state.load
     }
 
+    /// 負荷の上限を満たすか。
+    fn within_capacity(&self) -> bool {
+        if self.fault == Fault::ReversedCapacity {
+            return self.state.load.iter().any(|&load| load > CAPACITY);
+        }
+        self.state.within_capacity()
+    }
+
     fn objective(&self) -> f64 {
         let together = self.state.machine_of[0] == self.state.machine_of[1];
         let dropped = if self.fault == Fault::DropsCostlyPair && together {
@@ -167,7 +186,12 @@ impl Shop {
         } else {
             0.0
         };
-        let exact = self.state.pair_total - dropped + OPEN_WEIGHT * f64::from(self.state.open);
+        let open_cost = if self.fault == Fault::DropsOpenTerm {
+            0.0
+        } else {
+            OPEN_WEIGHT * f64::from(self.state.open)
+        };
+        let exact = self.state.pair_total - dropped + open_cost;
         if self.fault == Fault::OffWithinTolerance {
             exact * (1.0 + 1e-10)
         } else {
@@ -180,27 +204,29 @@ impl Evaluator for Shop {
     fn try_move(&mut self, rng: &mut Rng) -> Trial {
         assert!(self.pending.is_none(), "手を当てたまま、次の手を引かれた");
         self.saved = self.state;
+        let skips_join_cost = self.fault == Fault::DropsPairUpdate;
         let kind = if rng.below(2) == 0 {
             let job = rng.below(JOBS) as usize;
             let from = self.state.machine_of[job];
             let to = (from + 1 + rng.below(MACHINES - 1) as usize) % MACHINES;
-            self.state.relocate(job, to);
+            self.state.relocate(job, to, skips_join_cost);
             self.relocate
         } else {
             let a = rng.below(JOBS) as usize;
             let b = (a + 1 + rng.below(JOBS - 1) as usize) % JOBS;
             let (machine_a, machine_b) = (self.state.machine_of[a], self.state.machine_of[b]);
-            self.state.relocate(a, machine_b);
-            self.state.relocate(b, machine_a);
+            self.state.relocate(a, machine_b, skips_join_cost);
+            self.state.relocate(b, machine_a, skips_join_cost);
             self.swap
         };
         self.pending = Some(kind);
+        let within_capacity = self.within_capacity();
         let counts = &mut self.seen.moves[kind.position()];
         counts[0] += 1;
         let feasible = match self.fault {
             Fault::IgnoresCapacity | Fault::IgnoresCapacityInDelta => true,
             Fault::RejectsEveryMove => false,
-            _ => self.state.within_capacity(),
+            _ => within_capacity,
         };
         if !feasible {
             return Trial {
@@ -237,7 +263,11 @@ impl Evaluator for Shop {
         self.pending
             .take()
             .expect("当てた手が無いのに、取り消された");
+        let pair_total = self.state.pair_total;
         self.state = self.saved;
+        if self.fault == Fault::RollbackKeepsPairTotal {
+            self.state.pair_total = pair_total;
+        }
         self.seen.rollbacks += 1;
     }
 
@@ -249,7 +279,7 @@ impl Evaluator for Shop {
         self.seen.full_evaluations += 1;
         self.seen.commit_run = 0;
         self.state = State::from_scratch(self.state.machine_of);
-        if self.fault != Fault::IgnoresCapacity && !self.state.within_capacity() {
+        if self.fault != Fault::IgnoresCapacity && !self.within_capacity() {
             return None;
         }
         if self.fault == Fault::FullEvaluationIsNotFinite {
@@ -283,4 +313,14 @@ pub fn recheck(model: &Model, best: &Verified) -> [usize; JOBS] {
     assert!(best.evaluation().violations().is_empty());
     let home = ok(best.evaluation().get(&model.home));
     std::array::from_fn(|job| home[job].index())
+}
+
+/// Debug のビルドでは、評価器が仕様と食い違うと、照合が関門より先に止める。止めた理由が照合の報告であることを確かめ、
+/// 報告を返す。関門だけが見張る Release のビルドの確かめは、同じテストの `cfg!(debug_assertions)` でない側にある。
+#[track_caller]
+pub fn stopped_by_check(outcome: &Outcome<Report>) -> &Finding {
+    match outcome.report().stop() {
+        Some(Stop::Check(finding)) => finding,
+        other => panic!("照合が止めるはずでした ({other:?}):\n{}", outcome.report()),
+    }
 }

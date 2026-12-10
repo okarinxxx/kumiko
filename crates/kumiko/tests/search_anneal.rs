@@ -3,6 +3,7 @@
 mod search_model;
 mod solve_model;
 
+use kumiko::check::{Cause, Detail};
 use kumiko::name;
 use kumiko::search::{
     Config, ConfigError, End, Evaluator, Improvement, MoveKind, Report, Rng, Stop, Trial, anneal,
@@ -13,7 +14,7 @@ use kumiko::spec::{
 };
 use search_model::{
     CAPACITY, Fault, JOBS, LOAD, MACHINES, Model, OPEN_WEIGHT, RELOCATE, SWAP, Shop,
-    brute_force_optimum, config, model, recheck,
+    brute_force_optimum, config, model, recheck, stopped_by_check,
 };
 
 fn run(model: &Model, fault: Fault, config: &Config) -> (Outcome<Report>, Shop) {
@@ -368,6 +369,18 @@ fn a_stage_gives_up_after_the_configured_number_of_infeasible_trials() {
     config.stages = 5;
     config.attempts_per_stage = 7;
     let (outcome, shop) = run(&model, Fault::RejectsEveryMove, &config);
+    if cfg!(debug_assertions) {
+        // 実行可能な手まで実行不能と返す評価器は、照合が最初の実行可能な手で止める。
+        let finding = stopped_by_check(&outcome);
+        assert!(
+            matches!(
+                &finding.detail,
+                Detail::Mismatch(Cause::Feasibility { evaluator: None, spec }) if spec.is_feasible()
+            ),
+            "{finding}"
+        );
+        return;
+    }
     let best = completed(&outcome);
     assert_eq!(recheck(&model, best), search_model::START);
     assert_eq!(
@@ -633,6 +646,19 @@ fn after_a_full_evaluation_the_search_continues_from_the_full_value() {
     let outcome = solve(&spec, Budget::unlimited(), |gate| {
         anneal(gate, &mut evaluator, &config)
     });
+    if cfg!(debug_assertions) {
+        // 差分の値が仕様と違う評価器は、照合が最初の試行で止める。
+        let finding = stopped_by_check(&outcome);
+        assert!(
+            matches!(
+                &finding.detail,
+                Detail::Mismatch(Cause::Objective { evaluator, .. }) if *evaluator == 4.0
+            ),
+            "{finding}"
+        );
+        assert!(evaluator.committed.is_empty());
+        return;
+    }
 
     assert_eq!(evaluator.committed, [4.0, 7.0]);
     assert_eq!(completed(&outcome).objective(), 10.0);

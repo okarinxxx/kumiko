@@ -54,6 +54,9 @@ pub struct Stats {
     pub full_evaluations: FullEvaluations,
     /// ずれを戻す直前の差分の値と、一からの値の、相対差の最大。
     pub max_drift: f64,
+    /// 照合 ([`Check`](crate::check::Check)) が一致と判定した試行の数。照合は Debug のビルドだけで回るので、
+    /// Release のビルドでは 0 である。
+    pub checked_trials: u64,
     /// 焼きなましの全体の時間 (関門の中を含む)。
     pub elapsed: Duration,
 }
@@ -88,6 +91,11 @@ impl fmt::Display for Stats {
             self.feasible(),
             self.accepted(),
             self.elapsed.as_secs_f64()
+        )?;
+        writeln!(
+            f,
+            "照合した試行 {} (Debug のビルドだけ、全ての試行を照合する。Release のビルドでは 0)",
+            self.checked_trials
         )?;
         writeln!(f, "手の種類ごと (引いた / 実行可能 / 受理):")?;
         for m in &self.moves {

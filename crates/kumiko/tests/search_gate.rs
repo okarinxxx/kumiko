@@ -2,10 +2,15 @@
 //! 確かめられない解を一致と数えないことを確かめる。
 //!
 //! 誤りは評価器にわざと入れる ([`Fault`])。どのテストも、止めた理由の型と、`solve` の結果に残った最良解を見る。
+//!
+//! 関門が止める様子は、Release のビルドで見る。Debug のビルドの `anneal` は、全ての試行を照合し、評価器が仕様と
+//! 食い違うと関門より先に止める。だから Debug のビルドでは、各テストが「照合が止めた理由」と「関門に残った解が
+//! 誤っていないこと」を確かめる (照合の報告の中身は `check_mutations.rs` が確かめる)。
 
 mod search_model;
 mod solve_model;
 
+use kumiko::check::{Call, Cause, Detail, Reason};
 use kumiko::search::{Config, End, Evaluator, Report, Rng, Stop, Trial, anneal};
 use kumiko::solve::{Budget, Mismatch, Outcome, Rejection, Tolerance, Verified, solve};
 use kumiko::spec::{
@@ -14,6 +19,7 @@ use kumiko::spec::{
 use search_model::{
     CAPACITY, CAPACITY_CONSTRAINT, COSTLY_PAIR, DECISION, Fault, JOBS, MACHINES, Model, START,
     Shop, assignment, brute_force_optimum, config, model, model_with_failing_quantity, recheck,
+    stopped_by_check,
 };
 
 fn run(model: &Model, fault: Fault, seed: u64) -> (Outcome<Report>, Shop) {
@@ -54,6 +60,26 @@ fn an_evaluator_that_calls_infeasible_solutions_feasible_never_reaches_the_resul
     let model = model();
     for seed in [1, 2, 3] {
         let (outcome, shop) = run(&model, Fault::IgnoresCapacity, seed);
+        if cfg!(debug_assertions) {
+            let finding = stopped_by_check(&outcome);
+            let Detail::Mismatch(Cause::Feasibility {
+                evaluator: Some(_),
+                spec,
+            }) = &finding.detail
+            else {
+                panic!("seed {seed}: 報告が違います: {finding}");
+            };
+            assert!(!spec.is_feasible(), "seed {seed}: {finding}");
+            assert!(
+                spec.violations
+                    .iter()
+                    .all(|v| v.constraint.as_str() == CAPACITY_CONSTRAINT),
+                "seed {seed}: {finding}"
+            );
+            assert_eq!(finding.site.after, Call::TryMove, "seed {seed}");
+            assert_best_is_honest(&model, &outcome);
+            continue;
+        }
         let (reason, trial) = stopped(&outcome);
         let Stop::Rejected(Rejection::Mismatch(Mismatch::Infeasible { violations, .. })) = reason
         else {
@@ -105,6 +131,19 @@ fn an_evaluator_that_reports_the_objective_too_low_never_reaches_the_result() {
     let model = model();
     for seed in [1, 2, 3] {
         let (outcome, shop) = run(&model, Fault::DropsCostlyPair, seed);
+        if cfg!(debug_assertions) {
+            let finding = stopped_by_check(&outcome);
+            let Detail::Mismatch(Cause::Objective {
+                evaluator, spec, ..
+            }) = &finding.detail
+            else {
+                panic!("seed {seed}: 報告が違います: {finding}");
+            };
+            assert_eq!(spec.objective - evaluator, COSTLY_PAIR, "seed {seed}");
+            assert_eq!(finding.site.after, Call::TryMove, "seed {seed}");
+            assert_best_is_honest(&model, &outcome);
+            continue;
+        }
         let (reason, trial) = stopped(&outcome);
         let Stop::Rejected(Rejection::Mismatch(Mismatch::Objective { claimed, spec, .. })) = reason
         else {
@@ -135,6 +174,18 @@ fn an_evaluator_that_reports_the_objective_too_low_never_reaches_the_result() {
 fn a_solution_the_full_evaluation_rejects_stops_the_search_before_the_gate_sees_it() {
     let model = model();
     let (outcome, _) = run(&model, Fault::IgnoresCapacityInDelta, 1);
+    if cfg!(debug_assertions) {
+        let finding = stopped_by_check(&outcome);
+        assert!(
+            matches!(
+                &finding.detail,
+                Detail::Mismatch(Cause::Feasibility { evaluator: Some(_), spec }) if !spec.is_feasible()
+            ),
+            "{finding}"
+        );
+        recheck(&model, outcome.best().expect("初期解は実行可能"));
+        return;
+    }
     let (reason, _) = stopped(&outcome);
     let Stop::FullEvaluationInfeasible { incremental } = reason else {
         panic!("止めた理由が違います: {reason:?}");
@@ -162,6 +213,22 @@ fn a_solution_the_full_evaluation_rejects_stops_the_search_before_the_gate_sees_
 fn a_non_finite_objective_never_passes_as_a_match() {
     let model = model();
     let (outcome, _) = run(&model, Fault::FullEvaluationIsNotFinite, 1);
+    if cfg!(debug_assertions) {
+        let finding = stopped_by_check(&outcome);
+        assert!(
+            matches!(
+                &finding.detail,
+                Detail::Mismatch(Cause::Objective { evaluator, .. }) if *evaluator == f64::NEG_INFINITY
+            ),
+            "{finding}"
+        );
+        assert_eq!(
+            (finding.site.trial, finding.site.after),
+            (0, Call::FullEvaluate)
+        );
+        assert!(outcome.best().is_none());
+        return;
+    }
     let (reason, trial) = stopped(&outcome);
     assert_eq!(trial, 0);
     assert!(
@@ -179,6 +246,21 @@ fn a_non_finite_objective_never_passes_as_a_match() {
 fn an_evaluator_that_writes_no_decision_is_unverified_not_matched() {
     let model = model();
     let (outcome, shop) = run(&model, Fault::WritesNothing, 1);
+    if cfg!(debug_assertions) {
+        let finding = stopped_by_check(&outcome);
+        let Detail::Unknown(Reason::SpecEvaluation(EvalError::Unassigned { decision })) =
+            &finding.detail
+        else {
+            panic!("報告が違います: {finding}");
+        };
+        assert_eq!((decision.as_str(), finding.site.trial), (DECISION, 0));
+        assert!(
+            outcome.best().is_none(),
+            "確かめられなかった解が結果に出ています"
+        );
+        assert_eq!(shop.machine_of(), START, "初期解で止まる");
+        return;
+    }
     let (reason, trial) = stopped(&outcome);
     let Stop::Rejected(Rejection::Unverifiable(EvalError::Unassigned { decision })) = reason else {
         panic!("止めた理由が違います: {reason:?}");
@@ -200,6 +282,27 @@ fn an_evaluator_that_writes_no_decision_is_unverified_not_matched() {
 fn an_evaluator_that_fails_to_write_is_unverified_with_the_assignment_error() {
     let model = model();
     let (outcome, _) = run(&model, Fault::WritesShortTable, 1);
+    if cfg!(debug_assertions) {
+        let finding = stopped_by_check(&outcome);
+        let Detail::Unknown(Reason::WriteFailed(AssignmentError::SizeMismatch {
+            decision,
+            expected,
+            actual,
+        })) = &finding.detail
+        else {
+            panic!("報告が違います: {finding}");
+        };
+        assert_eq!(
+            (decision.as_str(), *expected, *actual, finding.site.trial),
+            (DECISION, JOBS, JOBS - 1, 0)
+        );
+        assert!(outcome.best().is_none());
+        assert!(
+            finding.to_string().contains("一致ではありません"),
+            "{finding}"
+        );
+        return;
+    }
     let (reason, trial) = stopped(&outcome);
     let Stop::WriteFailed(AssignmentError::SizeMismatch {
         decision,
@@ -229,6 +332,21 @@ fn an_evaluator_that_fails_to_write_is_unverified_with_the_assignment_error() {
 fn a_spec_evaluation_error_is_unverified_not_matched() {
     let model = model_with_failing_quantity();
     let (outcome, _) = run(&model, Fault::None, 1);
+    if cfg!(debug_assertions) {
+        let finding = stopped_by_check(&outcome);
+        let Detail::Unknown(Reason::SpecEvaluation(EvalError::Computation { decl, fault, .. })) =
+            &finding.detail
+        else {
+            panic!("報告が違います: {finding}");
+        };
+        assert_eq!(decl.kind, DeclKind::Quantity);
+        assert_eq!(*fault, SpecFault::IntegerDivideByZero { lhs: JOBS as i64 });
+        assert!(
+            outcome.best().is_none(),
+            "確かめられなかった解が結果に出ています"
+        );
+        return;
+    }
     let (reason, _) = stopped(&outcome);
     let Stop::Rejected(Rejection::Unverifiable(EvalError::Computation { decl, fault, .. })) =
         reason
@@ -431,6 +549,18 @@ fn a_full_evaluation_that_is_not_finite_after_the_first_stops_the_search_at_the_
         let mut every_commit = config(1);
         every_commit.resync_commits = 1;
         let outcome = run_tampered(&model, &mut evaluator, &every_commit);
+        if cfg!(debug_assertions) {
+            let finding = stopped_by_check(&outcome);
+            let Detail::Mismatch(Cause::Objective { evaluator, .. }) = &finding.detail else {
+                panic!("{value}: 報告が違います: {finding}");
+            };
+            assert!(evaluator.to_bits() == value.to_bits(), "{value}: {finding}");
+            assert_eq!(finding.site.after, Call::FullEvaluate, "{value}");
+            assert!(finding.site.trial > 0, "{value}: 初期解の後で止まる");
+            let best = outcome.best().expect("初期解は止める前に通っている");
+            assert_eq!(recheck(&model, best), START, "{value}");
+            continue;
+        }
         let End::Stopped { trial, reason } = &outcome.report().end else {
             panic!("{value}: 止まりませんでした:\n{}", outcome.report());
         };
