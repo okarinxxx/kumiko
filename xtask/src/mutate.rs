@@ -694,6 +694,26 @@ mod tests {
         })
     }
 
+    /// 主の範囲が `primary`、副の範囲が `secondary` のコンパイラの誤り。
+    fn error_at(primary: (&str, usize, usize), secondary: (&str, usize, usize)) -> run::Diagnostic {
+        let span = |(file, start, end): (&str, usize, usize), is_primary: bool| json!({"file_name": file, "byte_start": start, "byte_end": end, "is_primary": is_primary});
+        run::diagnostic(&json!({
+            "spans": [span(secondary, false), span(primary, true)],
+            "rendered": "error",
+        }))
+    }
+
+    #[test]
+    fn a_mutation_is_found_from_the_primary_span_and_never_from_a_secondary_one() {
+        let regions = BTreeMap::from([("src/a.rs".to_string(), vec![(7, 100..200)])]);
+        // 主の範囲が変異の中なら、その変異。
+        let inside = error_at(("src/a.rs", 120, 130), ("src/b.rs", 0, 5));
+        assert_eq!(locate(&inside, &regions), Some(7));
+        // 主の範囲が変異の外で、副の範囲だけが変異の中にあるときは、引けない。
+        let outside = error_at(("src/b.rs", 0, 5), ("src/a.rs", 120, 130));
+        assert_eq!(locate(&outside, &regions), None);
+    }
+
     #[test]
     fn the_same_file_spelled_two_ways_is_an_error_and_not_silently_merged() {
         for (a, b) in [

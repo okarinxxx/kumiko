@@ -15,7 +15,8 @@ use serde_json::Value;
 use super::Verdict;
 
 pub struct Diagnostic {
-    /// 主の範囲を先頭に、ワークスペースの根からの相対のファイル名とバイトの範囲。
+    /// 誤りの主の範囲だけ。ワークスペースの根からの相対のファイル名とバイトの範囲。
+    /// 副の範囲 (関連する別の場所) からは変異を引かない。別の変異の範囲に当たって、誤った変異を外すため。
     pub spans: Vec<(String, Range<usize>)>,
     pub rendered: String,
 }
@@ -25,24 +26,21 @@ pub enum Built {
     Failed(Vec<Diagnostic>),
 }
 
-fn diagnostic(message: &Value) -> Diagnostic {
-    let mut spans: Vec<(bool, String, Range<usize>)> = message["spans"]
+pub fn diagnostic(message: &Value) -> Diagnostic {
+    let spans = message["spans"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|span| span["is_primary"].as_bool() == Some(true))
         .filter_map(|span| {
             let file = span["file_name"].as_str()?.replace('\\', "/");
             let start = usize::try_from(span["byte_start"].as_u64()?).ok()?;
             let end = usize::try_from(span["byte_end"].as_u64()?).ok()?;
-            Some((span["is_primary"].as_bool() == Some(true), file, start..end))
+            Some((file, start..end))
         })
         .collect();
-    spans.sort_by_key(|(primary, _, _)| !primary);
     Diagnostic {
-        spans: spans
-            .into_iter()
-            .map(|(_, file, range)| (file, range))
-            .collect(),
+        spans,
         rendered: message["rendered"].as_str().unwrap_or_default().to_string(),
     }
 }
