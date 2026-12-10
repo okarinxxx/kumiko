@@ -4,7 +4,7 @@
 //!   仕様の値とビット列で一致し、試行・実行可能・受理の数が素の駆動と同じである。
 //! - (e) 関門の最良解から、量・制約ごとの違反・目的の項ごとの値が、仕様の口で読める。
 //!
-//! 時間がかかるので、Debug では小さい構成だけを 600 段で、Release では 6 構成を 30,000 段で走らせる
+//! 時間がかかるので、Debug では小さい構成だけを 150 段で、Release では 6 構成を 30,000 段で走らせる
 //! (計測の段の数 30,000〜120,000 で、同じ数になることは、`np-bench measure` の表が見せる)。
 #![forbid(unsafe_code)]
 
@@ -19,7 +19,7 @@ use np_bench::{Setting, bare, foundation, load_instance};
 
 const SEED: u64 = 1;
 /// Debug で回す段の数。
-const DEBUG_STAGES: u64 = 600;
+const DEBUG_STAGES: u64 = 150;
 /// Release で回す段の数 (計測の段の数は 30,000〜120,000。短くても、温度は同じ式で最後まで下がる)。
 const CHECK_STAGES: u64 = 30_000;
 /// (e) で回す段の数 (Release)。
@@ -77,7 +77,9 @@ fn build(name: &str) -> (Instance, Model, NestedPartition) {
 /// 評価器を包み、関門へ出した主張 (出す直前の一からの値) を記録する。評価器の口は何も変えない。
 struct Recording {
     inner: NestedPartition,
-    last_full: Option<f64>,
+    /// 一からの評価の値で、まだ写されていないもの。Debug の照合も `write_assignment` を呼ぶので、
+    /// 一からの評価の直後の 1 回 (焼きなましが関門へ出す写し) だけを、主張に数える。
+    unclaimed_full: RefCell<Option<Option<f64>>>,
     claims: RefCell<Vec<Option<f64>>>,
 }
 
@@ -95,13 +97,16 @@ impl Evaluator for Recording {
     }
 
     fn full_evaluate(&mut self) -> Option<f64> {
-        self.last_full = self.inner.full_evaluate();
-        self.last_full
+        let value = self.inner.full_evaluate();
+        *self.unclaimed_full.borrow_mut() = Some(value);
+        value
     }
 
-    /// 現在解を写すのは、焼きなましが関門へ出すときだけである。直前の一からの値が、その主張になる。
+    /// 焼きなましが関門へ出すときの写しは、一からの評価の直後にある。その値が主張になる。
     fn write_assignment(&self, into: &mut Assignment) -> Result<(), AssignmentError> {
-        self.claims.borrow_mut().push(self.last_full);
+        if let Some(value) = self.unclaimed_full.borrow_mut().take() {
+            self.claims.borrow_mut().push(value);
+        }
         self.inner.write_assignment(into)
     }
 }
@@ -121,7 +126,7 @@ fn check_foundation(case: &Case) {
     let (instance, model, inner) = build(name);
     let mut recording = Recording {
         inner,
-        last_full: None,
+        unclaimed_full: RefCell::new(None),
         claims: RefCell::new(Vec::new()),
     };
     let outcome = foundation::run(&model.spec, &mut recording, instance.unit, &setting);
@@ -141,6 +146,10 @@ fn check_foundation(case: &Case) {
         outcome.gate()
     );
     assert_eq!(run.stages, stages, "{name}: 回した段の数");
+    eprintln!(
+        "{name}: 段 {stages}、試行 {}、実行可能 {}、受理 {}",
+        run.trials, run.feasible, run.accepted
+    );
 
     // 焼きなましが出した主張 (評価器の一からの値) の中の最良が、仕様の値とビット列で一致する。
     let claims: Vec<f64> = recording
