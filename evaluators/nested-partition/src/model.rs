@@ -6,7 +6,7 @@ use kumiko::spec::{
     first_match, if_else, literal, select,
 };
 
-use super::instance::Instance;
+use crate::instance::Instance;
 
 pub struct Product;
 pub struct Vp;
