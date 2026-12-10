@@ -73,6 +73,7 @@ macro_rules! paired_doctest {
 mod aggregate;
 mod builder;
 mod error;
+mod evaluate;
 mod expr;
 mod key;
 mod model;
@@ -84,6 +85,10 @@ pub use aggregate::{Matrix, Row, SelectFrom, Selection, SetTable, Where, first_m
 pub use builder::{SpecBuilder, Writes};
 pub use error::{
     Axis, CellPlace, DeclKind, DeclPosition, DeclRef, DuplicateName, KeyPlace, SpecError,
+};
+pub use evaluate::{
+    ArithmeticOp, Assignment, AssignmentError, EvalError, Evaluation, Fault, ReadError, Readable,
+    Shape, TermValue, Violation, evaluate,
 };
 pub use expr::{
     ConstantHandle, DecisionHandle, Expr, Operand, Partition, Quantity, QuantityHandle, Role,
