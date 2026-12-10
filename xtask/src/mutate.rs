@@ -1,0 +1,613 @@
+//! `cargo xtask mutate`: 手書きの評価器のソースへ変異を入れ、検査のテストが捕まえる割合を出す。
+//!
+//! 変異は 1 つの実行ファイルに埋め、環境変数 `KUMIKO_MUTANT` で 1 つだけ有効にする。
+
+mod classify;
+mod embed;
+mod operators;
+mod report;
+mod run;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::{cargo, workspace};
+use operators::Mutation;
+
+pub struct Site {
+    pub id: u32,
+    /// パッケージの根からの、宣言したとおりのファイル名。
+    pub file: String,
+    pub mutation: Mutation,
+}
+
+pub enum Verdict {
+    /// テストが 1 つ以上落ちた。落ちたテストの名前。
+    Detected(Vec<String>),
+    Survived,
+    TimedOut,
+    CompileFail,
+}
+
+const USAGE: &str = "使い方: cargo xtask mutate -p <パッケージ> [--list] [--manifest-path <Cargo.toml>]\n\
+     \x20       [--out-dir <ディレクトリ>] [--jobs <数>] [--timeout-secs <秒>]\n\
+     \x20       [--min-rate <割合: 0.9 か 90%>] [--group <テスト名の一部>]...\n\
+     \x20       cargo xtask mutate --list-source <ファイル.rs>";
+
+const DECLARATION_HELP: &str = "パッケージの Cargo.toml に、変異を向けるファイルと検査のテストを書いてください:\n\n\
+     [package.metadata.kumiko.mutation]\n\
+     files = [\"src/hand.rs\"]        # 変異を向けるファイル。仕様やデータの読み込みは向けない\n\
+     test = \"checks\"                 # 検査のテストのターゲット (tests/checks.rs)\n\
+     classification = \"mutation/classification.toml\"   # 生き残りの分類 (無くてもよい)";
+
+#[derive(Default)]
+struct Args {
+    package: Option<String>,
+    manifest: Option<PathBuf>,
+    out_dir: Option<PathBuf>,
+    jobs: Option<usize>,
+    timeout_secs: Option<f64>,
+    min_rate: Option<f64>,
+    groups: Vec<String>,
+    list: bool,
+    list_source: Option<PathBuf>,
+}
+
+fn parse_rate(text: &str) -> Result<f64, String> {
+    let bad = || format!("--min-rate {text} を読めません。0.9 か 90% の形で書いてください");
+    let rate = match text.strip_suffix('%') {
+        Some(percent) => percent.parse::<f64>().map_err(|_| bad())? / 100.0,
+        None => text.parse::<f64>().map_err(|_| bad())?,
+    };
+    if (0.0..=1.0).contains(&rate) {
+        Ok(rate)
+    } else {
+        Err(bad())
+    }
+}
+
+fn parse_args(args: &[&str]) -> Result<Args, String> {
+    let mut parsed = Args::default();
+    let mut rest = args.iter().copied();
+    while let Some(flag) = rest.next() {
+        if flag == "--list" {
+            parsed.list = true;
+            continue;
+        }
+        let value = rest
+            .next()
+            .ok_or_else(|| format!("{flag} の値がありません"))?;
+        let number = |what: &str| format!("{flag} {value} は {what}ではありません");
+        match flag {
+            "-p" | "--package" => parsed.package = Some(value.to_string()),
+            "--manifest-path" => parsed.manifest = Some(PathBuf::from(value)),
+            "--out-dir" => parsed.out_dir = Some(PathBuf::from(value)),
+            "--list-source" => parsed.list_source = Some(PathBuf::from(value)),
+            "--group" => parsed.groups.push(value.to_string()),
+            "--jobs" => {
+                parsed.jobs = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|jobs| *jobs > 0)
+                        .ok_or_else(|| number("正の整数"))?,
+                );
+            }
+            "--timeout-secs" => {
+                parsed.timeout_secs = Some(
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|secs| *secs > 0.0)
+                        .ok_or_else(|| number("正の数"))?,
+                );
+            }
+            "--min-rate" => parsed.min_rate = Some(parse_rate(value)?),
+            _ => return Err(format!("知らない引数です: {flag}")),
+        }
+    }
+    Ok(parsed)
+}
+
+struct Declaration {
+    files: Vec<String>,
+    test: String,
+    classification: Option<String>,
+}
+
+fn declaration(package: &Value) -> Result<Declaration, String> {
+    let name = package["name"].as_str().unwrap_or("?");
+    let missing = |what: &str| format!("パッケージ {name}: {what}\n\n{DECLARATION_HELP}");
+    let section = &package["metadata"]["kumiko"]["mutation"];
+    if section.is_null() {
+        return Err(missing("[package.metadata.kumiko.mutation] がありません。"));
+    }
+    let files: Vec<String> = section["files"]
+        .as_array()
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|f| f.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if files.is_empty() {
+        return Err(missing("mutation.files が無いか、空です。"));
+    }
+    let test = section["test"]
+        .as_str()
+        .ok_or_else(|| missing("mutation.test がありません。"))?
+        .to_string();
+    Ok(Declaration {
+        files,
+        test,
+        classification: section["classification"].as_str().map(str::to_string),
+    })
+}
+
+/// 改行を `\n` に揃え、先頭の BOM を取る。
+fn normalize(text: &str) -> String {
+    text.strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .replace("\r\n", "\n")
+}
+
+fn join_rel(dir: &str, file: &str) -> String {
+    if dir.is_empty() {
+        file.to_string()
+    } else {
+        format!("{dir}/{file}")
+    }
+}
+
+fn rel_to(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn list_line(site: &Site) -> String {
+    let m = &site.mutation;
+    let place = format!("{}:{}:{}", site.file, m.line, m.column);
+    let nth = m.nth.to_string();
+    let id = site.id.to_string();
+    [
+        &id,
+        &place,
+        &m.function,
+        m.category,
+        &m.label,
+        &m.original,
+        &m.mutated,
+        &nth,
+    ]
+    .join("\t")
+}
+
+fn print_list(sites: &[Site]) {
+    println!("番号\t位置\t囲む関数\t演算子の種類\t演算子\t元の式\t変異した式\t何個目");
+    for site in sites {
+        println!("{}", list_line(site));
+    }
+    println!("合計 {} 個", sites.len());
+}
+
+fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if fs::read(path).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("{} を作れません: {e}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("{} を書けません: {e}", path.display()))
+}
+
+/// ワークスペースの写しを作る。`rewritten` のファイルは後で書き換えるので写さない。
+fn copy_workspace(root: &Path, ws: &Path, rewritten: &BTreeSet<String>) -> Result<(), String> {
+    let output = Command::new("git")
+        .args(["ls-files", "-co", "--exclude-standard", "-z"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("git を起動できません: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git ls-files が失敗しました: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let mut keep: BTreeSet<String> = rewritten.clone();
+    for rel in String::from_utf8_lossy(&output.stdout).split('\0') {
+        if rel.is_empty() || rel.starts_with("target/") || rewritten.contains(rel) {
+            continue;
+        }
+        let source = root.join(rel);
+        if !source.is_file() {
+            continue;
+        }
+        let bytes = fs::read(&source).map_err(|e| format!("{rel} を読めません: {e}"))?;
+        write_if_changed(&ws.join(rel), &bytes)?;
+        keep.insert(rel.to_string());
+    }
+    prune(ws, ws, &keep)
+}
+
+/// 写しにあって、今の一覧に無いファイルを消す (`target` は残す)。
+fn prune(ws: &Path, dir: &Path, keep: &BTreeSet<String>) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let rel = rel_to(ws, &path);
+        if path.is_dir() {
+            if rel != "target" {
+                prune(ws, &path, keep)?;
+            }
+        } else if !keep.contains(&rel) {
+            fs::remove_file(&path).map_err(|e| format!("{} を消せません: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+struct Layout {
+    ws: PathBuf,
+    /// ワークスペースの根からのパッケージの場所 (根なら空)。
+    package_dir: String,
+    /// クレートの根のファイル (ワークスペースの根から)。
+    crate_root: String,
+    root_text: String,
+}
+
+struct Sources<'a> {
+    layout: &'a Layout,
+    files: &'a [String],
+    originals: &'a [String],
+    sites: &'a [Site],
+}
+
+impl Sources<'_> {
+    /// 外していない変異を埋めた写しのソースを書く。ファイルごとの差し込みの範囲を返す。
+    fn write(&self, excluded: &BTreeSet<u32>) -> Result<BTreeMap<String, embed::Regions>, String> {
+        let mut regions = BTreeMap::new();
+        let mut root_done = false;
+        for (file, original) in self.files.iter().zip(self.originals) {
+            let items: Vec<(u32, &Mutation)> = self
+                .sites
+                .iter()
+                .filter(|s| &s.file == file && !excluded.contains(&s.id))
+                .map(|s| (s.id, &s.mutation))
+                .collect();
+            let embedded = embed::embed(original, items);
+            let rel = join_rel(&self.layout.package_dir, file);
+            let mut text = embedded.text;
+            if rel == self.layout.crate_root {
+                text.push_str(embed::MODULE_SOURCE);
+                root_done = true;
+            }
+            write_if_changed(&self.layout.ws.join(&rel), text.as_bytes())?;
+            regions.insert(rel, embedded.regions);
+        }
+        if !root_done {
+            let text = format!("{}{}", self.layout.root_text, embed::MODULE_SOURCE);
+            write_if_changed(
+                &self.layout.ws.join(&self.layout.crate_root),
+                text.as_bytes(),
+            )?;
+        }
+        Ok(regions)
+    }
+}
+
+fn locate(diagnostic: &run::Diagnostic, regions: &BTreeMap<String, embed::Regions>) -> Option<u32> {
+    diagnostic
+        .spans
+        .iter()
+        .find_map(|(file, span)| embed::mutant_at(regions.get(file)?, span))
+}
+
+fn tail(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join(
+        "
+",
+    )
+}
+
+fn default_jobs() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
+}
+
+pub fn run(args: &[&str]) -> bool {
+    match execute(args) {
+        Ok(passed) => passed,
+        Err(message) => {
+            println!("{message}");
+            false
+        }
+    }
+}
+
+fn execute(args: &[&str]) -> Result<bool, String> {
+    let args = parse_args(args).map_err(|e| format!("{e}\n{USAGE}"))?;
+    if let Some(path) = &args.list_source {
+        let text = fs::read_to_string(path)
+            .map_err(|e| format!("{} を読めません: {e}", path.display()))?;
+        let file = path.to_string_lossy().replace('\\', "/");
+        let mutations = operators::collect(&normalize(&text)).map_err(|e| format!("{file}:{e}"))?;
+        let sites: Vec<Site> = mutations
+            .into_iter()
+            .zip(1..)
+            .map(|(mutation, id)| Site {
+                id,
+                file: file.clone(),
+                mutation,
+            })
+            .collect();
+        print_list(&sites);
+        return Ok(true);
+    }
+    let Some(package_name) = &args.package else {
+        return Err(format!("パッケージを -p で指定してください\n{USAGE}"));
+    };
+
+    let metadata = workspace::cargo_metadata(&cargo(), args.manifest.as_deref())?;
+    let root = PathBuf::from(
+        metadata["workspace_root"]
+            .as_str()
+            .ok_or("cargo metadata に workspace_root がありません")?,
+    );
+    let package = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["name"].as_str() == Some(package_name))
+        .ok_or_else(|| format!("パッケージ {package_name} がワークスペースにありません"))?;
+    let decl = declaration(package)?;
+    let manifest = Path::new(package["manifest_path"].as_str().unwrap_or_default());
+    let package_path = manifest.parent().unwrap_or(&root).to_path_buf();
+    let package_dir = rel_to(&root, &package_path);
+    let crate_root = package["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| {
+            t["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|k| k == "lib" || k == "rlib"))
+        })
+        .and_then(|t| t["src_path"].as_str())
+        .map(|src| rel_to(&root, Path::new(src)))
+        .ok_or_else(|| {
+            format!("パッケージ {package_name} に lib のターゲットがありません。評価器は lib に置いてください")
+        })?;
+
+    let mut originals = Vec::new();
+    let mut sites = Vec::new();
+    let mut file_counts = Vec::new();
+    for file in &decl.files {
+        let path = package_path.join(file);
+        let text = fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "変異を向けるファイル {file} を読めません ({}): {e}",
+                path.display()
+            )
+        })?;
+        let text = normalize(&text);
+        let mutations = operators::collect(&text).map_err(|e| format!("{file}:{e}"))?;
+        file_counts.push((file.clone(), mutations.len()));
+        for mutation in mutations {
+            let id = u32::try_from(sites.len() + 1).map_err(|_| "変異が多すぎます")?;
+            sites.push(Site {
+                id,
+                file: file.clone(),
+                mutation,
+            });
+        }
+        originals.push(text);
+    }
+    if args.list {
+        print_list(&sites);
+        return Ok(true);
+    }
+    if sites.is_empty() {
+        return Err("変異が 1 つも出ません。files の宣言を確かめてください".to_string());
+    }
+
+    let entries = match &decl.classification {
+        Some(path) => match fs::read_to_string(package_path.join(path)) {
+            Ok(text) => classify::parse(&normalize(&text))
+                .map_err(|e| format!("分類のファイル {path}: {e}"))?,
+            Err(_) => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+
+    let out_dir = match &args.out_dir {
+        Some(dir) => std::path::absolute(dir).map_err(|e| e.to_string())?,
+        None => root.join("target").join("mutate").join(package_name),
+    };
+    let ws = out_dir.join("ws");
+    let crate_root_text = fs::read_to_string(root.join(&crate_root))
+        .map_err(|e| format!("{crate_root} を読めません: {e}"))?;
+    let layout = Layout {
+        ws: ws.clone(),
+        package_dir: package_dir.clone(),
+        crate_root,
+        root_text: crate_root_text,
+    };
+    let rewritten: BTreeSet<String> = decl
+        .files
+        .iter()
+        .map(|f| join_rel(&package_dir, f))
+        .chain([layout.crate_root.clone()])
+        .collect();
+    copy_workspace(&root, &ws, &rewritten)?;
+
+    let sources = Sources {
+        layout: &layout,
+        files: &decl.files,
+        originals: &originals,
+        sites: &sites,
+    };
+    let mut excluded: BTreeSet<u32> = BTreeSet::new();
+    let exe = loop {
+        let regions = sources.write(&excluded)?;
+        eprintln!(
+            "ビルドします (変異 {} 個を埋め込み)",
+            sites.len() - excluded.len()
+        );
+        match run::build(&cargo(), &ws, package_name, &decl.test)? {
+            run::Built::Exe(path) => break path,
+            run::Built::Failed(diagnostics) => {
+                let mut found = BTreeSet::new();
+                let mut unlocated = Vec::new();
+                for diagnostic in &diagnostics {
+                    match locate(diagnostic, &regions) {
+                        Some(id) => {
+                            found.insert(id);
+                        }
+                        None => unlocated.push(diagnostic),
+                    }
+                }
+                if found.is_empty() {
+                    let shown = if unlocated.is_empty() {
+                        diagnostics.iter().collect()
+                    } else {
+                        unlocated
+                    };
+                    let text: String = shown.iter().map(|d| d.rendered.as_str()).collect();
+                    return Err(format!(
+                        "コンパイルが通らない原因を、どの変異にも割り出せません。コンパイラの出力:\n{text}"
+                    ));
+                }
+                eprintln!(
+                    "コンパイルが通らない変異 {} 個を外してやり直します",
+                    found.len()
+                );
+                excluded.extend(found);
+            }
+        }
+    };
+
+    let package_ws = ws.join(&package_dir);
+    let control_limit = Duration::from_secs_f64(args.timeout_secs.unwrap_or(600.0));
+    let control = run::run_once(&exe, &package_ws, 0, control_limit)?;
+    let control_failed = control.timed_out || !control.exited_ok;
+    if control_failed || run::test_count(&control.stdout) == Some(0) {
+        let failed = run::failed_tests(&control.stdout);
+        let reason = if control.timed_out {
+            "時間切れでした".to_string()
+        } else if failed.is_empty() && !control_failed {
+            format!(
+                "テスト {} が 0 個です。test の宣言を確かめてください",
+                decl.test
+            )
+        } else if failed.is_empty() {
+            "異常終了しました".to_string()
+        } else {
+            format!("落ちたテスト: {}", failed.join(", "))
+        };
+        return Err(format!(
+            "対照 (変異なし) で検査が通りません。{reason}\n\
+             変異の検出は、検査が通るときだけ意味があるので、割合は出しません。\n\
+             検査の出力の末尾:\n{}",
+            tail(&control.stdout, 30)
+        ));
+    }
+
+    let timeout = Duration::from_secs_f64(
+        args.timeout_secs
+            .unwrap_or(control.elapsed.as_secs_f64() * 10.0 + 10.0),
+    );
+    let ids: Vec<u32> = sites
+        .iter()
+        .map(|s| s.id)
+        .filter(|id| !excluded.contains(id))
+        .collect();
+    let jobs = args.jobs.unwrap_or_else(default_jobs);
+    eprintln!(
+        "変異 {} 個を {jobs} 並列で走らせます (1 つの上限 {:.1} 秒)",
+        ids.len(),
+        timeout.as_secs_f64()
+    );
+    let total = ids.len();
+    let results = run::run_all(&exe, &package_ws, &ids, jobs, timeout, |done| {
+        if done % 50 == 0 || done == total {
+            eprintln!("  {done} / {total}");
+        }
+    })?;
+
+    let mut verdicts: BTreeMap<u32, Verdict> = BTreeMap::new();
+    for id in &excluded {
+        verdicts.insert(*id, Verdict::CompileFail);
+    }
+    for (id, outcome) in results {
+        let verdict = if outcome.timed_out {
+            Verdict::TimedOut
+        } else if outcome.exited_ok {
+            Verdict::Survived
+        } else {
+            let mut names = run::failed_tests(&outcome.stdout);
+            if names.is_empty() {
+                names.push("(異常終了)".to_string());
+            }
+            Verdict::Detected(names)
+        };
+        verdicts.insert(id, verdict);
+    }
+
+    let groups = if args.groups.is_empty() {
+        vec!["g2".to_string(), "g3".to_string()]
+    } else {
+        args.groups.clone()
+    };
+    let rendered = report::render(&report::Input {
+        package: package_name,
+        test_target: &decl.test,
+        files: &file_counts,
+        sites: &sites,
+        verdicts: &verdicts,
+        entries: &entries,
+        classification: decl.classification.as_deref(),
+        groups: &groups,
+        control_secs: control.elapsed.as_secs_f64(),
+        timeout_secs: timeout.as_secs_f64(),
+    });
+    write_if_changed(&out_dir.join("report.md"), rendered.text.as_bytes())?;
+    print!("{}", rendered.text);
+    println!(
+        "\n(この報告: {})",
+        out_dir
+            .join("report.md")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+
+    if let Some(min) = args.min_rate {
+        match rendered.rate_without_equivalent {
+            Some(rate) if rate >= min => {}
+            Some(rate) => {
+                println!(
+                    "同値を除く検出率 {:.1}% が --min-rate {:.1}% に届きません",
+                    rate * 100.0,
+                    min * 100.0
+                );
+                return Ok(false);
+            }
+            None => {
+                println!("同値を除く検出率を算出できないので、--min-rate を満たせません");
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}

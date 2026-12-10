@@ -1,0 +1,364 @@
+//! 結果の報告。標準出力と `report.md` に同じ文を出す。
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use super::classify::{self, Class, Entry, Key};
+use super::{Site, Verdict};
+
+const CATEGORY_ORDER: [&str; 9] = [
+    "比較",
+    "算術",
+    "複合の代入",
+    "論理",
+    "否定の除去",
+    "リテラル",
+    "条件",
+    "min・max",
+    "文の削除",
+];
+
+pub struct Input<'a> {
+    pub package: &'a str,
+    pub test_target: &'a str,
+    /// 変異を向けたファイルと、その変異の数 (コンパイル不可を含む)。
+    pub files: &'a [(String, usize)],
+    pub sites: &'a [Site],
+    pub verdicts: &'a BTreeMap<u32, Verdict>,
+    pub entries: &'a [Entry],
+    pub classification: Option<&'a str>,
+    pub groups: &'a [String],
+    pub control_secs: f64,
+    pub timeout_secs: f64,
+}
+
+pub struct Rendered {
+    pub text: String,
+    /// 同値を除く検出率。分母が 0 なら None。
+    pub rate_without_equivalent: Option<f64>,
+}
+
+pub fn key_of(site: &Site) -> Key {
+    Key {
+        file: site.file.clone(),
+        function: site.mutation.function.clone(),
+        operator: site.mutation.label.clone(),
+        original: site.mutation.original.clone(),
+        nth: site.mutation.nth,
+    }
+}
+
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|")
+}
+
+fn code(text: &str) -> String {
+    format!("`{}`", cell(text))
+}
+
+fn place(site: &Site) -> String {
+    format!(
+        "{}:{}:{}",
+        site.file, site.mutation.line, site.mutation.column
+    )
+}
+
+fn change(site: &Site) -> String {
+    let mutated = &site.mutation.mutated;
+    let shown: String = if mutated.chars().count() > 120 {
+        mutated.chars().take(120).chain(['…']).collect()
+    } else {
+        mutated.clone()
+    };
+    format!("{} → {}", code(&site.mutation.original), code(&shown))
+}
+
+fn percent(numerator: usize, denominator: usize) -> String {
+    if denominator == 0 {
+        return "算出できません (分母が 0)".to_string();
+    }
+    format!(
+        "{:.1}% ({numerator} / {denominator})",
+        100.0 * numerator as f64 / denominator as f64
+    )
+}
+
+fn table(out: &mut String, header: &[&str], rows: &[Vec<String>]) {
+    let _ = writeln!(out, "| {} |", header.join(" | "));
+    let _ = writeln!(out, "|{}|", vec!["---"; header.len()].join("|"));
+    for row in rows {
+        let _ = writeln!(out, "| {} |", row.join(" | "));
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    total: usize,
+    detected: usize,
+    survived: usize,
+    timed_out: usize,
+    compile_fail: usize,
+}
+
+impl Counts {
+    fn add(&mut self, verdict: &Verdict) {
+        self.total += 1;
+        match verdict {
+            Verdict::Detected(_) => self.detected += 1,
+            Verdict::Survived => self.survived += 1,
+            Verdict::TimedOut => self.timed_out += 1,
+            Verdict::CompileFail => self.compile_fail += 1,
+        }
+    }
+
+    fn row(&self, name: &str) -> Vec<String> {
+        vec![
+            name.to_string(),
+            self.total.to_string(),
+            self.detected.to_string(),
+            self.survived.to_string(),
+            self.timed_out.to_string(),
+            self.compile_fail.to_string(),
+        ]
+    }
+}
+
+pub fn render(input: &Input<'_>) -> Rendered {
+    let verdict = |site: &Site| &input.verdicts[&site.id];
+    let mut totals = Counts::default();
+    let mut by_category: BTreeMap<&str, Counts> = BTreeMap::new();
+    for site in input.sites {
+        totals.add(verdict(site));
+        by_category
+            .entry(site.mutation.category)
+            .or_default()
+            .add(verdict(site));
+    }
+    let valid = totals.total - totals.compile_fail;
+    let caught = totals.detected + totals.timed_out;
+
+    let survivors: Vec<&Site> = input
+        .sites
+        .iter()
+        .filter(|site| matches!(verdict(site), Verdict::Survived))
+        .collect();
+    let classes: BTreeMap<&Key, &Entry> = input.entries.iter().map(|e| (&e.key, e)).collect();
+    let class_of = |site: &Site| classes.get(&key_of(site)).copied();
+    let count_class = |class: Class| {
+        survivors
+            .iter()
+            .filter(|s| class_of(s).is_some_and(|e| e.class == class))
+            .count()
+    };
+    let equivalent = count_class(Class::Equivalent);
+    let unclassified: Vec<&&Site> = survivors.iter().filter(|s| class_of(s).is_none()).collect();
+    let denominator = valid - equivalent;
+    let rate = (denominator > 0).then(|| caught as f64 / denominator as f64);
+
+    let mut out = String::new();
+    let _ = writeln!(out, "# 変異の検出率: {}\n", input.package);
+    let _ = writeln!(
+        out,
+        "検査のテスト: {} (変異なしで {:.2} 秒、変異 1 つの上限 {:.1} 秒)\n",
+        input.test_target, input.control_secs, input.timeout_secs
+    );
+    let _ = writeln!(out, "## 対象\n");
+    for (file, count) in input.files {
+        let _ = writeln!(out, "- {file}: 変異 {count} 個");
+    }
+    let _ = writeln!(
+        out,
+        "- 合計: 変異 {} 個 (コンパイル不可 {} 個を除くと {valid} 個)\n",
+        totals.total, totals.compile_fail
+    );
+
+    let _ = writeln!(out, "## 演算子ごと\n");
+    let mut rows = Vec::new();
+    for name in CATEGORY_ORDER {
+        if let Some(counts) = by_category.get(name) {
+            rows.push(counts.row(name));
+        }
+    }
+    rows.push(totals.row("合計"));
+    table(
+        &mut out,
+        &[
+            "演算子",
+            "数",
+            "検出",
+            "生き残り",
+            "時間切れ",
+            "コンパイル不可",
+        ],
+        &rows,
+    );
+
+    let _ = writeln!(out, "\n## テストの名前ごとの検出\n");
+    let mut by_test: BTreeMap<&str, usize> = BTreeMap::new();
+    for site in input.sites {
+        if let Verdict::Detected(names) = verdict(site) {
+            let unique: std::collections::BTreeSet<&str> =
+                names.iter().map(String::as_str).collect();
+            for name in unique {
+                *by_test.entry(name).or_default() += 1;
+            }
+        }
+    }
+    let mut ranked: Vec<(&str, usize)> = by_test.into_iter().collect();
+    ranked.sort_by_key(|&(name, count)| (std::cmp::Reverse(count), name));
+    for group in input.groups {
+        let n = input
+            .sites
+            .iter()
+            .filter(|s| {
+                matches!(verdict(s), Verdict::Detected(names) if names.iter().any(|n| n.contains(group.as_str())))
+            })
+            .count();
+        let _ = writeln!(out, "- 名前に `{group}` を含むテストが捕まえた変異: {n} 個");
+    }
+    if ranked.is_empty() {
+        let _ = writeln!(out, "- 落ちたテストはありません");
+    } else {
+        let _ = writeln!(out);
+        let rows: Vec<Vec<String>> = ranked
+            .iter()
+            .map(|(name, count)| vec![code(name), count.to_string()])
+            .collect();
+        table(&mut out, &["テスト", "落とした変異の数"], &rows);
+    }
+    let _ = writeln!(
+        out,
+        "\n(時間切れ {} 個は、どのテストが捕まえたか分からないので入れていません)",
+        totals.timed_out
+    );
+
+    let _ = writeln!(out, "\n## 検出率\n");
+    let _ = writeln!(
+        out,
+        "- 全体: {} (検出 {} + 時間切れ {}、コンパイル不可は数えない)",
+        percent(caught, valid),
+        totals.detected,
+        totals.timed_out
+    );
+    let _ = writeln!(
+        out,
+        "- 同値を除く: {} (同値 {equivalent} 個を分母から外す)",
+        percent(caught, denominator)
+    );
+    let _ = writeln!(
+        out,
+        "- 生き残り {} 個の分類: 同値 {equivalent}、届かない {}、見逃し {}、未分類 {}",
+        survivors.len(),
+        count_class(Class::Unreachable),
+        count_class(Class::Missed),
+        unclassified.len()
+    );
+
+    let _ = writeln!(out, "\n## 生き残り\n");
+    if survivors.is_empty() {
+        let _ = writeln!(out, "なし");
+    } else {
+        let rows: Vec<Vec<String>> = survivors
+            .iter()
+            .map(|site| {
+                let (class, reason) = class_of(site).map_or((String::new(), String::new()), |e| {
+                    (e.class.as_str().to_string(), cell(&e.reason))
+                });
+                vec![
+                    site.id.to_string(),
+                    place(site),
+                    code(&site.mutation.function),
+                    code(&site.mutation.label),
+                    change(site),
+                    class,
+                    reason,
+                ]
+            })
+            .collect();
+        table(
+            &mut out,
+            &[
+                "番号",
+                "位置",
+                "囲む関数",
+                "演算子",
+                "元 → 変異",
+                "分類",
+                "理由",
+            ],
+            &rows,
+        );
+    }
+
+    let listed = |verdict_is: fn(&Verdict) -> bool| -> Vec<&Site> {
+        input
+            .sites
+            .iter()
+            .filter(|s| verdict_is(verdict(s)))
+            .collect()
+    };
+    for (title, sites) in [
+        (
+            "時間切れ (検出に数えた)",
+            listed(|v| matches!(v, Verdict::TimedOut)),
+        ),
+        (
+            "コンパイル不可 (数に入れていない)",
+            listed(|v| matches!(v, Verdict::CompileFail)),
+        ),
+    ] {
+        if sites.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "\n## {title}\n");
+        for site in sites {
+            let _ = writeln!(
+                out,
+                "- {} {} {} {}",
+                site.id,
+                place(site),
+                code(&site.mutation.function),
+                change(site)
+            );
+        }
+    }
+
+    let current: std::collections::BTreeSet<Key> = survivors.iter().map(|s| key_of(s)).collect();
+    let stale: Vec<&Entry> = input
+        .entries
+        .iter()
+        .filter(|e| !current.contains(&e.key))
+        .collect();
+    if !stale.is_empty() {
+        let path = input.classification.unwrap_or("分類のファイル");
+        let _ = writeln!(out, "\n## 古い分類 ({path} から消す)\n");
+        let known: BTreeMap<Key, &Site> = input.sites.iter().map(|s| (key_of(s), s)).collect();
+        for entry in stale {
+            let why = match known.get(&entry.key).map(|s| verdict(s)) {
+                Some(Verdict::Detected(_)) => "今は検出された",
+                Some(Verdict::TimedOut) => "今は時間切れ (検出に数える)",
+                Some(Verdict::CompileFail) => "今はコンパイル不可",
+                _ => "その変異が今は無い",
+            };
+            let _ = writeln!(out, "- {why}: {}", entry.key);
+        }
+    }
+
+    if !unclassified.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n## 未分類の雛形 (class と reason を埋めて {} へ貼る)\n\n```toml",
+            input.classification.unwrap_or("分類のファイル")
+        );
+        let blocks: Vec<String> = unclassified
+            .iter()
+            .map(|s| classify::template(&key_of(s)))
+            .collect();
+        let _ = writeln!(out, "{}```", blocks.join("\n"));
+    }
+
+    Rendered {
+        text: out,
+        rate_without_equivalent: rate,
+    }
+}

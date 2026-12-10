@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod mutate;
 mod unsafe_check;
 mod workspace;
 
@@ -133,6 +134,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let passed = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["verify"] => verify(),
+        ["mutate", ref rest @ ..] => mutate::run(rest),
         ["unsafe-check"] => run_unsafe_check(None),
         ["unsafe-check", "--manifest-path", manifest] => {
             run_unsafe_check(Some(Path::new(manifest)))
@@ -140,6 +142,9 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("使い方: cargo xtask verify");
             eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
+            eprintln!(
+                "        cargo xtask mutate -p <パッケージ> [--list] (詳しくは cargo xtask mutate)"
+            );
             return ExitCode::from(2);
         }
     };
