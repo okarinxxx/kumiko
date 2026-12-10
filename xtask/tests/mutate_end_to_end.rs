@@ -3,32 +3,14 @@
 //! 道具を、木の中の小さな見本 (`tests/fixtures/mutate/`) に端から端まで走らせる。
 //! 見本は自分の `[workspace]` を持つ独立のワークスペースで、入れ子の `cargo` を呼ぶ。
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 use std::sync::OnceLock;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/mutate")
-        .join(name)
-}
-
-fn out_dir(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mutate-e2e-{name}"))
-}
-
-fn tool(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .arg("mutate")
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn text(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
+use common::{fixture, out_dir, text, tool};
 
 fn git_status() -> String {
     let output = Command::new("git")
@@ -79,7 +61,7 @@ fn basic() -> &'static Run {
             "--out-dir",
             out.to_str().unwrap(),
             "--timeout-secs",
-            "3",
+            "0.5",
         ]);
         Run {
             success: output.status.success(),
@@ -97,12 +79,13 @@ fn detected_and_surviving_mutations_are_counted() {
     let out = &run.stdout;
     assert!(run.success, "{out}");
     // 全体で 25 個。コンパイル不可 2、検出 17、時間切れ 3、生き残り 3。
+    // 時間切れのうち、終わらなくなると分類した 1 個だけを検出に数える。
     assert!(
         out.contains("合計: 変異 25 個 (コンパイル不可 2 個を除くと 23 個)"),
         "{out}"
     );
     assert!(out.contains("| 合計 | 25 | 17 | 3 | 3 | 2 |"), "{out}");
-    assert!(out.contains("全体: 87.0% (20 / 23)"), "{out}");
+    assert!(out.contains("全体: 78.3% (18 / 23)"), "{out}");
     assert!(
         out.contains("名前に `g2` を含むテストが捕まえた変異: 11 個"),
         "{out}"
@@ -142,22 +125,44 @@ fn mutations_that_do_not_compile_are_dropped_and_listed() {
 }
 
 #[test]
-fn a_mutation_that_loops_forever_is_a_timeout_counted_as_detected() {
+fn a_timeout_is_listed_and_counted_only_when_classified_as_diverging() {
     let out = &basic().stdout;
-    assert!(out.contains("## 時間切れ (検出に数えた)"), "{out}");
-    assert!(out.contains("`product_to` `i += 1;` → `(削除)`"), "{out}");
-    assert!(out.contains("検出 17 + 時間切れ 3"), "{out}");
+    assert!(out.contains("## 時間切れ ("), "{out}");
+    let rows: Vec<&str> = out
+        .lines()
+        .skip_while(|l| !l.starts_with("## 時間切れ ("))
+        .skip(4)
+        .take_while(|l| l.starts_with('|'))
+        .collect();
+    assert_eq!(rows.len(), 3, "{out}");
+    // 終わらなくなると分類した行だけが、分類と理由を持つ。
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("`i += 1;` → `(削除)`") && r.contains("| diverges |")),
+        "{out}"
+    );
+    assert_eq!(rows.iter().filter(|r| r.contains("diverges")).count(), 1);
+    assert!(
+        out.contains("検出 17 + 終わらなくなると分類した時間切れ 1"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "並列で時間切れになった 3 個を、単独で上限 1.5 秒にして走らせ直した。0 個は終わり、残り 3 個が時間切れ"
+        ),
+        "{out}"
+    );
 }
 
 #[test]
 fn equivalent_classification_leaves_the_denominator_and_stale_entries_are_listed() {
     let out = &basic().stdout;
     assert!(
-        out.contains("同値を除く: 90.9% (20 / 22) (同値 1 個を分母から外す)"),
+        out.contains("同値を除く: 81.8% (18 / 22) (同値 1 個を分母から外す)"),
         "{out}"
     );
     assert!(
-        out.contains("同値 1、届かない 1、見逃し 0、未分類 1"),
+        out.contains("同値 1、終わらない 1、届かない 1、見逃し 0、未分類 3"),
         "{out}"
     );
     assert!(
@@ -173,13 +178,15 @@ fn equivalent_classification_leaves_the_denominator_and_stale_entries_are_listed
         "{out}"
     );
     let template = out.split("```toml\n").nth(1).expect(out);
+    // 雛形は、生き残りと時間切れのうち、分類が無いものを番号の順に並べる。
     assert!(
         template.starts_with(
-            "[[survivor]]\nfile = \"src/text.rs\"\nfunction = \"unused_helper\"\n\
-             operator = \"1→0\"\noriginal = \"1\"\nnth = 1\n"
+            "[[survivor]]\nfile = \"src/calc.rs\"\nfunction = \"product_to\"\n\
+             operator = \"<=→>\"\noriginal = \"i <= n\"\nnth = 1\n"
         ),
         "{out}"
     );
+    assert_eq!(template.matches("[[survivor]]").count(), 3, "{out}");
 }
 
 #[test]
@@ -207,19 +214,20 @@ fn min_rate_decides_the_exit_code_by_the_rate_without_equivalents() {
             "--out-dir",
             out.to_str().unwrap(),
             "--timeout-secs",
-            "3",
+            "0.5",
             "--min-rate",
             rate,
         ]);
         (output.status.success(), text(&output))
     };
     // basic() が先に走り終わってから、同じ出力先を使う。
-    let (passed, stdout) = args("90%");
-    assert!(passed, "90.9% は 90% を満たす\n{stdout}");
-    let (passed, stdout) = args("0.95");
+    // 時間切れを検出に数えていた数え方なら 90.9% で、85% を満たしてしまう。
+    let (passed, stdout) = args("80%");
+    assert!(passed, "81.8% は 80% を満たす\n{stdout}");
+    let (passed, stdout) = args("0.85");
     assert!(!passed, "{stdout}");
     assert!(
-        stdout.contains("同値を除く検出率 90.9% が --min-rate 95.0% に届きません"),
+        stdout.contains("同値を除く検出率 81.8% が --min-rate 85.0% に届きません"),
         "{stdout}"
     );
 }

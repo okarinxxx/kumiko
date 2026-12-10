@@ -184,6 +184,42 @@ pub fn run_all(
     Ok(results)
 }
 
+/// 並列で時間切れになった変異を、単独で走らせ直すときの、上限の倍率。
+const RERUN_FACTOR: u32 = 3;
+
+pub struct Rerun {
+    /// 走らせ直した数。
+    pub count: usize,
+    /// そのうち、時間切れにならずに終わった数。
+    pub resolved: usize,
+    pub limit: Duration,
+}
+
+/// 並列で時間切れになった変異を、並列が終わった後に、単独で、上限を 3 倍にして走らせ直す。
+/// 負荷で遅れただけの変異を、時間切れから外すため。結果は `results` の中で置き換える。
+pub fn rerun_timeouts(
+    exe: &Path,
+    cwd: &Path,
+    results: &mut [(u32, Outcome)],
+    timeout: Duration,
+) -> Result<Rerun, String> {
+    let mut rerun = Rerun {
+        count: 0,
+        resolved: 0,
+        limit: timeout * RERUN_FACTOR,
+    };
+    for (id, outcome) in results.iter_mut().filter(|entry| entry.1.timed_out) {
+        eprintln!(
+            "  時間切れの変異 {id} を、単独で上限 {:.1} 秒にして走らせ直します",
+            rerun.limit.as_secs_f64()
+        );
+        *outcome = run_once(exe, cwd, *id, rerun.limit)?;
+        rerun.count += 1;
+        rerun.resolved += usize::from(!outcome.timed_out);
+    }
+    Ok(rerun)
+}
+
 /// libtest の `test 名前 ... FAILED` の行から、落ちたテストの名前を取る。
 pub fn failed_tests(stdout: &str) -> Vec<String> {
     stdout

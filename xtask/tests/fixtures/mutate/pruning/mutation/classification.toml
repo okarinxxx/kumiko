@@ -1,0 +1,17 @@
+[[survivor]]
+file = "src/search.rs"
+function = "count::go"
+operator = "1→0"
+original = "1"
+nth = 2
+class = "diverges"
+reason = "i が進まず、同じ呼び出しを繰り返して終わらない"
+
+[[survivor]]
+file = "src/search.rs"
+function = "fib::go"
+operator = "if c→if false"
+original = "memo[n] != 0"
+nth = 1
+class = "equivalent"
+reason = "表を引かなくても答えは同じで、遅くなるだけ"

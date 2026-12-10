@@ -30,6 +30,8 @@ pub enum Verdict {
     /// テストが 1 つ以上落ちた。落ちたテストの名前。
     Detected(Vec<String>),
     Survived,
+    /// 並列でも、単独で上限を 3 倍にしても終わらなかった。検出に数えない。
+    /// 分類が `diverges` (終わらなくなる) のときだけ数える。
     TimedOut,
     CompileFail,
 }
@@ -539,11 +541,12 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         timeout.as_secs_f64()
     );
     let total = ids.len();
-    let results = run::run_all(&exe, &package_ws, &ids, jobs, timeout, |done| {
+    let mut results = run::run_all(&exe, &package_ws, &ids, jobs, timeout, |done| {
         if done % 50 == 0 || done == total {
             eprintln!("  {done} / {total}");
         }
     })?;
+    let rerun = run::rerun_timeouts(&exe, &package_ws, &mut results, timeout)?;
 
     let mut verdicts: BTreeMap<u32, Verdict> = BTreeMap::new();
     for id in &excluded {
@@ -580,6 +583,7 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         groups: &groups,
         control_secs: control.elapsed.as_secs_f64(),
         timeout_secs: timeout.as_secs_f64(),
+        rerun: &rerun,
     });
     write_if_changed(&out_dir.join("report.md"), rendered.text.as_bytes())?;
     print!("{}", rendered.text);

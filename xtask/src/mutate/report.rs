@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::classify::{self, Class, Entry, Key};
+use super::run::Rerun;
 use super::{Site, Verdict};
 
 const CATEGORY_ORDER: [&str; 9] = [
@@ -30,12 +31,22 @@ pub struct Input<'a> {
     pub groups: &'a [String],
     pub control_secs: f64,
     pub timeout_secs: f64,
+    pub rerun: &'a Rerun,
 }
 
 pub struct Rendered {
     pub text: String,
     /// 同値を除く検出率。分母が 0 なら None。
     pub rate_without_equivalent: Option<f64>,
+}
+
+/// 分類が、その結果に付けられるものか。`diverges` は時間切れにだけ付けられる。
+fn applies(class: Class, verdict: &Verdict) -> bool {
+    match verdict {
+        Verdict::Survived => class != Class::Diverges,
+        Verdict::TimedOut => true,
+        _ => false,
+    }
 }
 
 pub fn key_of(site: &Site) -> Key {
@@ -135,23 +146,40 @@ pub fn render(input: &Input<'_>) -> Rendered {
             .add(verdict(site));
     }
     let valid = totals.total - totals.compile_fail;
-    let caught = totals.detected + totals.timed_out;
 
     let survivors: Vec<&Site> = input
         .sites
         .iter()
         .filter(|site| matches!(verdict(site), Verdict::Survived))
         .collect();
+    let timeouts: Vec<&Site> = input
+        .sites
+        .iter()
+        .filter(|site| matches!(verdict(site), Verdict::TimedOut))
+        .collect();
+    // 検出されなかったもの (生き残りと時間切れ)。分類を求める。
+    let open: Vec<&Site> = input
+        .sites
+        .iter()
+        .filter(|site| matches!(verdict(site), Verdict::Survived | Verdict::TimedOut))
+        .collect();
     let classes: BTreeMap<&Key, &Entry> = input.entries.iter().map(|e| (&e.key, e)).collect();
-    let class_of = |site: &Site| classes.get(&key_of(site)).copied();
+    let class_of = |site: &Site| {
+        classes
+            .get(&key_of(site))
+            .copied()
+            .filter(|entry| applies(entry.class, verdict(site)))
+    };
     let count_class = |class: Class| {
-        survivors
-            .iter()
+        open.iter()
             .filter(|s| class_of(s).is_some_and(|e| e.class == class))
             .count()
     };
     let equivalent = count_class(Class::Equivalent);
-    let unclassified: Vec<&&Site> = survivors.iter().filter(|s| class_of(s).is_none()).collect();
+    let diverges = count_class(Class::Diverges);
+    let unclassified: Vec<&&Site> = open.iter().filter(|s| class_of(s).is_none()).collect();
+    // 検出に数えるのは、テストが落ちたものと、終わらなくなると分類した時間切れだけ。
+    let caught = totals.detected + diverges;
     let denominator = valid - equivalent;
     let rate = (denominator > 0).then(|| caught as f64 / denominator as f64);
 
@@ -235,10 +263,9 @@ pub fn render(input: &Input<'_>) -> Rendered {
     let _ = writeln!(out, "\n## 検出率\n");
     let _ = writeln!(
         out,
-        "- 全体: {} (検出 {} + 時間切れ {}、コンパイル不可は数えない)",
+        "- 全体: {} (検出 {} + 終わらなくなると分類した時間切れ {diverges}、コンパイル不可は数えない)",
         percent(caught, valid),
         totals.detected,
-        totals.timed_out
     );
     let _ = writeln!(
         out,
@@ -247,18 +274,26 @@ pub fn render(input: &Input<'_>) -> Rendered {
     );
     let _ = writeln!(
         out,
-        "- 生き残り {} 個の分類: 同値 {equivalent}、届かない {}、見逃し {}、未分類 {}",
+        "- 生き残り {} 個と時間切れ {} 個の分類: 同値 {equivalent}、終わらない {diverges}、届かない {}、見逃し {}、未分類 {}",
         survivors.len(),
+        timeouts.len(),
         count_class(Class::Unreachable),
         count_class(Class::Missed),
         unclassified.len()
     );
+    if input.rerun.count > 0 {
+        let _ = writeln!(
+            out,
+            "- 並列で時間切れになった {} 個を、単独で上限 {:.1} 秒にして走らせ直した。{} 個は終わり、残り {} 個が時間切れ",
+            input.rerun.count,
+            input.rerun.limit.as_secs_f64(),
+            input.rerun.resolved,
+            input.rerun.count - input.rerun.resolved
+        );
+    }
 
-    let _ = writeln!(out, "\n## 生き残り\n");
-    if survivors.is_empty() {
-        let _ = writeln!(out, "なし");
-    } else {
-        let rows: Vec<Vec<String>> = survivors
+    let open_table = |out: &mut String, sites: &[&Site]| {
+        let rows: Vec<Vec<String>> = sites
             .iter()
             .map(|site| {
                 let (class, reason) = class_of(site).map_or((String::new(), String::new()), |e| {
@@ -276,7 +311,7 @@ pub fn render(input: &Input<'_>) -> Rendered {
             })
             .collect();
         table(
-            &mut out,
+            out,
             &[
                 "番号",
                 "位置",
@@ -288,30 +323,29 @@ pub fn render(input: &Input<'_>) -> Rendered {
             ],
             &rows,
         );
-    }
-
-    let listed = |verdict_is: fn(&Verdict) -> bool| -> Vec<&Site> {
-        input
-            .sites
-            .iter()
-            .filter(|s| verdict_is(verdict(s)))
-            .collect()
     };
-    for (title, sites) in [
-        (
-            "時間切れ (検出に数えた)",
-            listed(|v| matches!(v, Verdict::TimedOut)),
-        ),
-        (
-            "コンパイル不可 (数に入れていない)",
-            listed(|v| matches!(v, Verdict::CompileFail)),
-        ),
-    ] {
-        if sites.is_empty() {
-            continue;
-        }
-        let _ = writeln!(out, "\n## {title}\n");
-        for site in sites {
+    let _ = writeln!(out, "\n## 生き残り\n");
+    if survivors.is_empty() {
+        let _ = writeln!(out, "なし");
+    } else {
+        open_table(&mut out, &survivors);
+    }
+    if !timeouts.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n## 時間切れ (単独で上限を 3 倍にしても終わらなかった。検出には数えない。\
+             終わらなくなる変異は diverges と分類すると数える)\n"
+        );
+        open_table(&mut out, &timeouts);
+    }
+    let compile_failures: Vec<&Site> = input
+        .sites
+        .iter()
+        .filter(|s| matches!(verdict(s), Verdict::CompileFail))
+        .collect();
+    if !compile_failures.is_empty() {
+        let _ = writeln!(out, "\n## コンパイル不可 (数に入れていない)\n");
+        for site in compile_failures {
             let _ = writeln!(
                 out,
                 "- {} {} {} {}",
@@ -323,7 +357,11 @@ pub fn render(input: &Input<'_>) -> Rendered {
         }
     }
 
-    let current: std::collections::BTreeSet<Key> = survivors.iter().map(|s| key_of(s)).collect();
+    let current: std::collections::BTreeSet<Key> = open
+        .iter()
+        .filter(|s| class_of(s).is_some())
+        .map(|s| key_of(s))
+        .collect();
     let stale: Vec<&Entry> = input
         .entries
         .iter()
@@ -334,10 +372,12 @@ pub fn render(input: &Input<'_>) -> Rendered {
         let _ = writeln!(out, "\n## 古い分類 ({path} から消す)\n");
         let known: BTreeMap<Key, &Site> = input.sites.iter().map(|s| (key_of(s), s)).collect();
         for entry in stale {
-            let why = match known.get(&entry.key).map(|s| verdict(s)) {
-                Some(Verdict::Detected(_)) => "今は検出された",
-                Some(Verdict::TimedOut) => "今は時間切れ (検出に数える)",
-                Some(Verdict::CompileFail) => "今はコンパイル不可",
+            let why = match known.get(&entry.key).map(|s| (verdict(s), entry.class)) {
+                Some((Verdict::Detected(_), _)) => "今は検出された",
+                Some((Verdict::Survived, Class::Diverges)) => {
+                    "diverges は時間切れにだけ付けられる (今は生き残り)"
+                }
+                Some((Verdict::CompileFail, _)) => "今はコンパイル不可",
                 _ => "その変異が今は無い",
             };
             let _ = writeln!(out, "- {why}: {}", entry.key);

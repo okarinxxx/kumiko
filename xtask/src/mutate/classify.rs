@@ -23,8 +23,10 @@ impl fmt::Display for Key {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
-    /// 同値。検出率の分母から外す。
+    /// 同値。答えは同じで、遅いだけの時間切れを含む。検出率の分母から外す。
     Equivalent,
+    /// 終わらなくなる。時間切れにだけ付けられ、検出に数える。
+    Diverges,
     /// 構造上届かない。
     Unreachable,
     /// 届くのに見逃した。
@@ -35,6 +37,7 @@ impl Class {
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "equivalent" => Some(Self::Equivalent),
+            "diverges" => Some(Self::Diverges),
             "unreachable" => Some(Self::Unreachable),
             "missed" => Some(Self::Missed),
             _ => None,
@@ -44,6 +47,7 @@ impl Class {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Equivalent => "equivalent",
+            Self::Diverges => "diverges",
             Self::Unreachable => "unreachable",
             Self::Missed => "missed",
         }
@@ -79,7 +83,7 @@ impl Draft {
         let class = Class::parse(&class_text).ok_or_else(|| {
             format!(
                 "{at} 行目の [[survivor]] の class が \"{class_text}\" です。\
-                 equivalent・unreachable・missed のどれかに書き換えてください"
+                 equivalent・diverges・unreachable・missed のどれかに書き換えてください"
             )
         })?;
         let reason = need(self.reason, "reason")?;
@@ -234,7 +238,7 @@ fn quote(text: &str) -> String {
 pub fn template(key: &Key) -> String {
     format!(
         "[[survivor]]\nfile = {}\nfunction = {}\noperator = {}\noriginal = {}\nnth = {}\n\
-         class = \"\"  # equivalent | unreachable | missed\nreason = \"\"\n",
+         class = \"\"  # equivalent | diverges | unreachable | missed\nreason = \"\"\n",
         quote(&key.file),
         quote(&key.function),
         quote(&key.operator),

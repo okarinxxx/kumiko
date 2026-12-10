@@ -1,0 +1,12 @@
+[package]
+name = "pruning"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata.kumiko.mutation]
+files = ["src/search.rs"]
+test = "checks"
+classification = "mutation/classification.toml"
+
+[workspace]

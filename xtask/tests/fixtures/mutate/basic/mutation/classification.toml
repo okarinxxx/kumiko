@@ -18,6 +18,15 @@ reason = "どの検査からも呼ばれない関数"
 
 [[survivor]]
 file = "src/calc.rs"
+function = "product_to"
+operator = "文の削除"
+original = "i += 1;"
+nth = 1
+class = "diverges"
+reason = "i が増えなくなり、ループが終わらない"
+
+[[survivor]]
+file = "src/calc.rs"
 function = "fine"
 operator = ">→>="
 original = "total > limit"
