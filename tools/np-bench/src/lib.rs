@@ -2,8 +2,10 @@
 #![forbid(unsafe_code)]
 
 pub mod bare;
+pub mod coverage_data;
 pub mod foundation;
 pub mod gate_share;
+pub mod instance_text;
 pub mod measure;
 pub mod record;
 
