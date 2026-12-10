@@ -276,6 +276,16 @@ impl<'a> Check<'a> {
         }
     }
 
+    /// 手を当てた後の状態 (`after_try_move` が一致で返した状態) の、仕様の評価。
+    /// 手を当てた後の状態でなければ `None`。網羅の数えが、全構築を使い回すために読む。
+    #[must_use]
+    pub fn applied_evaluation(&self) -> Option<&Evaluation> {
+        match &self.state {
+            State::Applied(applied) => Some(&applied.snapshot.evaluation),
+            State::Committed | State::Finished => None,
+        }
+    }
+
     /// `commit` の直後に呼ぶ。状態を写し、手を当てた後の写しと同じことを確かめて、確定の写しを進める。
     /// 手を当てた後の状態でだけ呼べる。
     ///
