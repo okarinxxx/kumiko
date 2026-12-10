@@ -75,7 +75,7 @@ impl Default for Tolerance {
 
 impl Tolerance {
     /// 主張が有限で、幅が有限の 0 以上で、仕様の値と幅の内で一致するか。
-    fn accepts(self, claimed: f64, spec: f64) -> bool {
+    pub(crate) fn accepts(self, claimed: f64, spec: f64) -> bool {
         let width_ok = |width: f64| width.is_finite() && width >= 0.0;
         claimed.is_finite()
             && width_ok(self.relative)
@@ -276,10 +276,17 @@ impl<'a> Gate<'a> {
 }
 
 /// 文に挙げる違反の数の上限。残りは件数で言う。
-const SHOWN_VIOLATIONS: usize = 8;
+pub(crate) const SHOWN_VIOLATIONS: usize = 8;
 
-fn write_violations(f: &mut fmt::Formatter<'_>, violations: &[Violation]) -> fmt::Result {
-    for (i, violation) in violations.iter().take(SHOWN_VIOLATIONS).enumerate() {
+/// 違反を、先頭から `SHOWN_VIOLATIONS` 個まで挙げ、残りを件数で言う。`total` は違反の総数で、
+/// `violations` はその先頭から (全部でも、挙げる数だけでもよい)。
+pub(crate) fn write_violations(
+    f: &mut fmt::Formatter<'_>,
+    violations: &[Violation],
+    total: usize,
+) -> fmt::Result {
+    let shown = violations.len().min(SHOWN_VIOLATIONS);
+    for (i, violation) in violations.iter().take(shown).enumerate() {
         let separator = if i == 0 { " " } else { "、" };
         write!(
             f,
@@ -287,7 +294,7 @@ fn write_violations(f: &mut fmt::Formatter<'_>, violations: &[Violation]) -> fmt
             violation.constraint, violation.key
         )?;
     }
-    match violations.len().saturating_sub(SHOWN_VIOLATIONS) {
+    match total.saturating_sub(shown) {
         0 => f.write_str("。"),
         rest => write!(f, "、ほか {rest} 件。"),
     }
@@ -305,7 +312,7 @@ impl fmt::Display for Mismatch {
                     f,
                     "主張は実行可能 (目的関数値 {claimed}) でしたが、仕様では制約に違反しています (仕様の目的関数値 {spec}):"
                 )?;
-                write_violations(f, violations)
+                write_violations(f, violations, violations.len())
             }
             Self::Objective {
                 claimed,
@@ -327,7 +334,7 @@ impl fmt::Display for Rejection {
         match self {
             Self::Infeasible { violations } => {
                 f.write_str("仕様で実行不能です (主張なし):")?;
-                write_violations(f, violations)
+                write_violations(f, violations, violations.len())
             }
             Self::Mismatch(mismatch) => write!(f, "主張が仕様と食い違いました。{mismatch}"),
             Self::Unverifiable(error) => {

@@ -2,7 +2,7 @@ use super::error::ReadError;
 use super::value::{Readable, Shape, Val};
 use crate::spec::Name;
 use crate::spec::Quantity;
-use crate::spec::vocabulary::SpecId;
+use crate::spec::vocabulary::{QuantityId, SpecId};
 
 /// 制約の違反 1 つ。制約が真でなかったキーの位置である (スカラーの制約は 0)。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +68,14 @@ impl Evaluation {
     #[must_use]
     pub fn terms(&self) -> &[TermValue] {
         &self.terms
+    }
+
+    /// 真偽の量の、キー (定義域の何番目か。スカラーは 0) での値。真偽でない・値無し・範囲外なら `None`。
+    pub(crate) fn truth_at(&self, quantity: QuantityId, key: usize) -> Option<bool> {
+        match self.quantities.get(quantity.index())?.get(key)? {
+            Val::Bool(truth) => Some(*truth),
+            _ => None,
+        }
     }
 
     /// 量の値を読み返す。定義域がキー空間なら、キーの順の列。スカラーなら値そのもの。
