@@ -1,6 +1,3 @@
-//! 題材 (4 段の入れ子の分割) のモデルを、仕様で書く。
-//!
-//! 製品を VP に、VP を SP に、SP を USP に、USP をスラブに分ける 4 つの分割が決定変数である。
 //! 量は、実数の演算の順まで宣言のとおりに書く (和と積の順が、期待値のビット列に効く)。
 
 use kumiko::name;
@@ -24,7 +21,6 @@ pub struct UsplenRow;
 pub struct FurnaceRow;
 pub struct CountRow;
 
-/// 合金の数。
 const ALLOYS: usize = 4;
 
 pub struct Model {
@@ -78,8 +74,7 @@ pub fn build(inst: &Instance) -> Result<Model, SpecError> {
     let sps_of_usps = spec.partition::<Usp, Sp>(name!("sps_of_usps"))?;
     let usps_of_slabs = spec.partition::<Slab, Usp>(name!("usps_of_slabs"))?;
 
-    // 定数。インスタンスのファイルの項目と同じ名前。ただし `usp_length_min` は、同じ名前の量があるので
-    // `order_usp_length_min` とする。
+    // usp_length_min は同名の量があるので、定数は order_usp_length_min とする。
     let order_of_product = spec.constant_table::<Product, Key<Order>>(
         name!("order_of_product"),
         keys(&inst.order_of_product),

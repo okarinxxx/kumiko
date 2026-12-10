@@ -1,10 +1,6 @@
-//! 期待値のファイル (`*.expect.txt`) を読む。
-//!
-//! 形は `tests/data/nested_partition/README.md` に書いてある。読み誤りは、ファイルと行を挙げる。
-
 use super::instance::{LoadError, parse_index, parse_real_bits, read_file};
 
-/// 段 `level` の要素 `element` を、ブロック `to_block` へ移す。段は 0 = 製品→VP、1 = VP→SP、2 = SP→USP、3 = USP→スラブ。
+/// 段は 0 = 製品→VP、1 = VP→SP、2 = SP→USP、3 = USP→スラブ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Transfer {
     pub level: usize,
@@ -16,7 +12,6 @@ pub struct Transfer {
 pub struct Trial {
     pub line: usize,
     pub feasible: bool,
-    /// 実行可能なときの、目的関数値のビット列。
     pub objective_bits: Option<u64>,
     pub accepted: bool,
     pub moves: Vec<Transfer>,
@@ -25,9 +20,7 @@ pub struct Trial {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkpoint {
     pub line: usize,
-    /// この時点までの試行の数 (ファイルに書いてある数)。
     pub trials_before: usize,
-    /// 段ごとの「要素 → ブロック」の表。
     pub tables: [Vec<usize>; 4],
     pub feasible: bool,
     pub objective_bits: u64,
@@ -232,7 +225,7 @@ pub fn parse(file: &str, text: &str) -> Result<Expectation, LoadError> {
     })
 }
 
-/// ファイルのパスから期待値を読む。表示するファイル名は、パスの最後の部分。
+/// 誤りに出すファイル名は、パスの最後の部分。
 pub fn load_path(path: &std::path::Path) -> Result<Expectation, LoadError> {
     let text = read_file(path)?;
     let shown = path.file_name().map_or_else(

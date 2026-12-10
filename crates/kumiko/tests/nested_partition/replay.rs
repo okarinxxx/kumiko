@@ -1,5 +1,4 @@
-//! 期待値のファイルを再生する。時点ごとに解を評価し、試行ごとに手を当てて評価して、
-//! 実行可能かどうかと目的関数値のビット列を、期待値と比べる。丸めも許容差も使わない。
+//! 丸めも許容差も使わず、ビット列で比べる。
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -9,10 +8,8 @@ use kumiko::spec::{Assignment, EvalError, Evaluation, Key, evaluate};
 use super::expect::{Checkpoint, Expectation, Trial};
 use super::model::Model;
 
-/// 段ごとの「要素 → ブロック」の表。
 pub type Tables = [Vec<usize>; 4];
 
-/// 解を評価する。割当の誤りは、評価の誤りと同じ文で返す。
 pub fn evaluate_tables(model: &Model, tables: &Tables) -> Result<Evaluation, String> {
     let mut assignment = Assignment::new(&model.spec);
     let [products, vps, sps, usps] = tables;
@@ -45,12 +42,9 @@ fn ulp_distance(a: f64, b: f64) -> i128 {
 pub struct Report {
     pub file: String,
     pub checkpoints: usize,
-    /// 再生した試行の数。
     pub trials: usize,
-    /// 期待値と一致した比べの数 (時点の値と試行)。
     pub agreements: usize,
     pub problems: Vec<String>,
-    /// 評価の誤りの種類ごとの数と、最初の例。
     pub eval_errors: BTreeMap<String, (usize, String)>,
 }
 
@@ -63,7 +57,6 @@ impl Report {
         self.problems.is_empty()
     }
 
-    /// 人が読む形。何がどこで落ちたかを、コードを開かずに分かるように書く。
     pub fn render(&self, shown: usize) -> String {
         let mut out = String::new();
         let _ = writeln!(
@@ -89,7 +82,6 @@ impl Report {
     }
 }
 
-/// 試行を、直前の状態に当てる。
 fn apply(state: &Tables, trial: &Trial) -> Tables {
     let mut next = state.clone();
     for transfer in &trial.moves {
@@ -98,7 +90,7 @@ fn apply(state: &Tables, trial: &Trial) -> Tables {
     next
 }
 
-/// 評価の誤りの種類。宣言の名前と、誤りの種類 (値は含めない) で数える。
+/// 値を含めないのは、同じ誤りを 1 つに数えるため。
 fn error_kind(message: &str) -> String {
     let head = message.split('、').next().unwrap_or(message);
     let tail = message.split('、').nth(1).unwrap_or("");
@@ -194,8 +186,6 @@ fn feasibility(feasible: bool) -> &'static str {
     }
 }
 
-/// 期待値の全ての時点と、各時点の先頭 `max_trials` 個 (`None` なら全て) の試行を再生する。
-///
 /// 受理された試行は、状態を引き継ぐために、数え上げの上限を越えても当てる。
 pub fn replay(model: &Model, expectation: &Expectation, max_trials: Option<usize>) -> Report {
     let mut replayer = Replayer {

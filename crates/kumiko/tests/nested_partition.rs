@@ -1,8 +1,4 @@
-//! 題材 (4 段の入れ子の分割) のモデルを仕様で書き、複数の解に対する全構築の値 (実行可能かどうかと
-//! 目的関数値) が、手書きの評価器から取った期待値とビット列で一致することを確かめる。
-//!
-//! 期待値は 2 つの出どころから取る。試作の手書きの評価器の一からの評価 (`tests/data/nested_partition/expected`)
-//! と、規則だけで導いた手計算 (`hand_derived_*`)。
+//! 題材のモデルの全構築の値が、手書きの評価器から取った期待値 (一からの評価) と、規則だけで導いた手計算 (`hand_derived_*`) に、ビット列で一致することを確かめる。
 
 mod nested_partition {
     pub mod expect;
@@ -36,7 +32,6 @@ fn build(name: &str) -> (instance::Instance, model::Model) {
     (instance, model)
 }
 
-/// 木に置いた 6 構成のインスタンスと期待値の全てが、誤りなく読める。
 #[test]
 fn every_data_file_loads() {
     for name in INSTANCES {
@@ -48,7 +43,6 @@ fn every_data_file_loads() {
     }
 }
 
-/// 初期の分割 (ブロックごとの要素の並び) を、段ごとの「要素 → ブロック」の表にする。
 fn initial_tables(instance: &instance::Instance) -> Tables {
     let table = |blocks: &Vec<Vec<usize>>, elements: usize| {
         let mut table = vec![usize::MAX; elements];
@@ -126,7 +120,6 @@ mod replay_expected_values {
     );
 }
 
-/// 評価の誤りは、握りつぶさず、どの宣言のどのキーで何が起きたかを挙げて報告する。
 #[test]
 fn an_evaluation_error_names_the_declaration_the_key_and_the_fault() {
     let mut broken = instance::load("small_100_10").unwrap_or_else(|e| panic!("{e}"));
@@ -150,7 +143,6 @@ fn an_evaluation_error_names_the_declaration_the_key_and_the_fault() {
     assert_eq!(report.eval_errors.len(), 1, "{rendered}");
 }
 
-/// 全ての時点で、実行可能な試行と実行不能な試行 (拒否される手) が、どちらも 10 個以上ある。
 #[test]
 fn expectations_cover_both_feasible_and_infeasible_trials() {
     for name in INSTANCES {
@@ -168,10 +160,9 @@ fn expectations_cover_both_feasible_and_infeasible_trials() {
     }
 }
 
-/// 手が書く決定変数と、動かせる要素の絞りの量 (名前)。
+/// (決定変数の名前, 絞りの量の名前)
 type Written<'a> = Vec<(&'a str, Option<&'a str>)>;
 
-/// モデルの形。名前の付いた宣言が、題材の定義のとおりに並ぶ。
 #[test]
 fn the_model_declares_named_constraints_terms_moves_and_decisions() {
     let (instance, model) = build("small_100_10");
@@ -402,7 +393,6 @@ mod hand_derived {
     }
 }
 
-/// 壊れた行が、ファイルと行を挙げて落ちる。
 mod load_errors {
     use super::*;
 
@@ -410,7 +400,7 @@ mod load_errors {
         instance::read_file(&instance::data_path(relative)).unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// `text` の行 `line` (1 から数える) を差し替える。
+    /// line は 1 始まり。
     fn replace_line(text: &str, line: usize, with: &str) -> String {
         text.lines()
             .enumerate()
@@ -544,10 +534,7 @@ mod load_errors {
     fn a_line_after_end_in_an_expectation_names_the_file_and_line() {
         let text = text_of("expected/small_100_10.expect.txt");
         let line = text.lines().count() + 1;
-        let broken = format!("{}
-
-trial 0 - 0 0
-", text.trim_end());
+        let broken = format!("{}\n\ntrial 0 - 0 0\n", text.trim_end());
         let error = expect::parse("broken.expect.txt", &broken).expect_err("読めない");
         assert_eq!(
             (error.file.as_str(), error.line),
@@ -557,9 +544,6 @@ trial 0 - 0 0
     }
 }
 
-/// 長い掃引。環境変数 `KUMIKO_NP_EXPECT_DIR` が指すフォルダの `*.expect.txt` を全て、全ての時点と試行で再生する。
-///
-/// 長い期待値は木に入れない。作り方は `tests/data/nested_partition/README.md` にある。
 #[test]
 #[ignore = "長い期待値のフォルダを KUMIKO_NP_EXPECT_DIR で渡して走らせる (README.md)"]
 fn replay_long_sweep() {

@@ -1,7 +1,4 @@
-//! 題材のインスタンスのファイルを読む。
-//!
-//! 1 行が 1 項目である: 項目の名前と、空白で区切った値。実数は倍精度のビット列の 16 進、値無しは `-`。
-//! 読み誤りは、ファイルと行を挙げる。改行は `\n` でも `\r\n` でも同じに読む。
+//! 実数は倍精度のビット列の 16 進、値無しは `-`。
 
 use std::fmt;
 use std::path::PathBuf;
@@ -21,7 +18,6 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// データのフォルダ内のパス。
 pub fn data_path(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/nested_partition")
@@ -36,7 +32,6 @@ pub fn read_file(path: &std::path::Path) -> Result<String, LoadError> {
     })
 }
 
-/// 倍精度の値。ビット列の 16 進から作る。
 pub fn parse_real_bits(token: &str) -> Result<f64, String> {
     u64::from_str_radix(token, 16)
         .map(f64::from_bits)
@@ -197,7 +192,6 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// 値が `count` 個の項目。
     fn column<T>(
         &mut self,
         tag: &str,
@@ -219,7 +213,6 @@ impl<'a> Reader<'a> {
         Ok(values[0])
     }
 
-    /// 分割の項目。ブロックごとに、要素の数と要素が続く。
     fn partition(
         &mut self,
         tag: &str,
@@ -400,7 +393,6 @@ pub fn parse(file: &str, name: &str, text: &str) -> Result<Instance, LoadError> 
     })
 }
 
-/// フォルダ内のインスタンスを名前で読む。
 pub fn load(name: &str) -> Result<Instance, LoadError> {
     let path = data_path(&format!("instances/{name}.txt"));
     let text = read_file(&path)?;
