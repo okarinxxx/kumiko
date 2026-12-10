@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use kumiko::spec::{Assignment, EvalError, Evaluation, Key, evaluate};
 
 use super::expect::{Checkpoint, Expectation, Trial};
-use super::model::Model;
+use nested_partition::model::Model;
 
 pub type Tables = [Vec<usize>; 4];
 

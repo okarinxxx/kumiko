@@ -62,11 +62,11 @@ impl Assignment {
         Ok(())
     }
 
-    pub(super) fn spec(&self) -> &Spec {
+    pub(crate) fn spec(&self) -> &Spec {
         &self.spec
     }
 
-    pub(super) fn tables(&self) -> &[Option<Vec<usize>>] {
+    pub(crate) fn tables(&self) -> &[Option<Vec<usize>>] {
         &self.tables
     }
 

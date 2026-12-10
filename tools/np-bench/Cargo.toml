@@ -1,0 +1,19 @@
+[package]
+name = "np-bench"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.kumiko]
+kind = "tool"
+
+[features]
+# 実行されない詰め物の関数の大きさを変えて、コードの配置をずらす (配置の複製)。
+pad1 = []
+pad2 = ["pad1"]
+pad3 = ["pad2"]
+
+[dependencies]
+kumiko = { path = "../../crates/kumiko" }
+nested-partition = { path = "../../evaluators/nested-partition" }

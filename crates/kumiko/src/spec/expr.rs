@@ -139,6 +139,13 @@ pub fn literal<D: Domain, T: Base>(value: T) -> Expr<D, T> {
     Expr::new(Op::Literal(value.into_atom()))
 }
 
+/// 定義域のキーそのものを値に持つ式。キー k の値は k。値無しは無い。
+///
+/// 「群の代表が自分である」のような条件を、`代表.eq(own_key())` と書くのに使う。
+pub fn own_key<K: 'static>() -> Expr<Key<K>, Key<K>> {
+    Expr::new(Op::OwnKey)
+}
+
 /// 条件で値を選ぶ。採った側だけを評価する。
 ///
 /// 条件は `bool` の式で、値無しになりうる式は受けない (値無しの読み方を `value_or(false)` で書く)。
@@ -293,6 +300,16 @@ impl<D: Domain, V: Value, R: Role> Expr<D, V, R> {
         V: Plain<Base = f64>,
     {
         self.unary(UnaryOp::Floor)
+    }
+
+    /// 平方根。実数の式だけ。結果も実数。値無しは値無し。
+    ///
+    /// 負の値は評価の誤り ([`Fault::SqrtOfNegative`](super::Fault::SqrtOfNegative))。`-0.0` の平方根は `-0.0`。
+    pub fn sqrt(&self) -> Expr<D, V>
+    where
+        V: Plain<Base = f64>,
+    {
+        self.unary(UnaryOp::Sqrt)
     }
 }
 
