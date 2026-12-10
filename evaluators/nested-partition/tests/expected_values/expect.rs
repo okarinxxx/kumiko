@@ -1,4 +1,4 @@
-use super::instance::{LoadError, parse_index, parse_real_bits, read_file};
+use nested_partition::instance::{LoadError, parse_index, parse_real_bits, read_file};
 
 /// 段は 0 = 製品→VP、1 = VP→SP、2 = SP→USP、3 = USP→スラブ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

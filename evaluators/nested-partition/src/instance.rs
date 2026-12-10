@@ -20,7 +20,7 @@ impl std::error::Error for LoadError {}
 
 pub fn data_path(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/nested_partition")
+        .join("data")
         .join(relative)
 }
 

@@ -1,0 +1,147 @@
+use std::fmt;
+use std::time::Duration;
+
+use crate::spec::Name;
+
+/// 手の種類 1 つの回数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveStats {
+    /// 仕様の手の宣言の名前。
+    pub name: Name,
+    pub drawn: u64,
+    pub feasible: u64,
+    pub accepted: u64,
+}
+
+/// 焼きなましが関門の最良を更新した 1 回。関門の記録の [`BestUpdate`](crate::solve::BestUpdate) とは別で、焼きなましの試行の番号を持つ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Improvement {
+    /// 何試行目の受理で更新したか。初期解は 0。
+    pub trial: u64,
+    /// 関門が確かめた、仕様の目的関数値。
+    pub objective: f64,
+}
+
+/// 評価器の一からの評価を呼んだ回数の内訳。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FullEvaluations {
+    /// 初期解 (0 か 1)。
+    pub initial: u64,
+    /// 受理した値が最良を許容差を越えて下回ったとき。
+    pub candidates: u64,
+    /// `candidates` のうち、一からの値が最良を下回らなかった回数 (空振り)。
+    pub misses: u64,
+    /// ずれを戻す周期に達したとき。
+    pub periodic: u64,
+}
+
+impl FullEvaluations {
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.initial + self.candidates + self.periodic
+    }
+}
+
+/// 焼きなましの観測。関門の側の記録 (出した回数・判定・時間) は [`GateLog`](crate::solve::GateLog) にある。
+#[derive(Debug, Clone)]
+pub struct Stats {
+    /// 回し終えた段の数。
+    pub stages: u64,
+    /// 手の種類ごとの回数 (仕様の手の宣言の順)。
+    pub moves: Vec<MoveStats>,
+    /// 関門の最良を更新した履歴 (初期解を含む)。関門が持つ解の方が良かったときは載らない。
+    pub improvements: Vec<Improvement>,
+    pub full_evaluations: FullEvaluations,
+    /// ずれを戻す直前の差分の値と、一からの値の、相対差の最大。
+    pub max_drift: f64,
+    /// 照合 ([`Check`](crate::check::Check)) が、全ての口で一致と判定した試行の数。不一致か不明の試行と、
+    /// 照合の前に止まる有限でない値の試行は数えない。照合は Debug のビルドだけで回るので、
+    /// Release のビルドでは `None` である。
+    pub checked_trials: Option<u64>,
+    /// 焼きなましの全体の時間 (関門の中を含む)。
+    pub elapsed: Duration,
+}
+
+impl Stats {
+    #[must_use]
+    pub fn trials(&self) -> u64 {
+        self.moves.iter().map(|m| m.drawn).sum()
+    }
+
+    #[must_use]
+    pub fn feasible(&self) -> u64 {
+        self.moves.iter().map(|m| m.feasible).sum()
+    }
+
+    #[must_use]
+    pub fn accepted(&self) -> u64 {
+        self.moves.iter().map(|m| m.accepted).sum()
+    }
+}
+
+/// 文に挙げる履歴の、先頭と末尾それぞれの回数の上限。越えたら、間は回数で言う。
+const SHOWN_UPDATES: usize = 10;
+
+impl fmt::Display for Stats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "段 {} / 試行 {} / 実行可能 {} / 受理 {} / 経過 {:.6} 秒",
+            self.stages,
+            self.trials(),
+            self.feasible(),
+            self.accepted(),
+            self.elapsed.as_secs_f64()
+        )?;
+        match self.checked_trials {
+            Some(matched) => writeln!(f, "照合で一致した試行 {matched}")?,
+            None => writeln!(
+                f,
+                "照合で一致した試行 無し (照合は Debug のビルドだけで回る)"
+            )?,
+        }
+        writeln!(f, "手の種類ごと (引いた / 実行可能 / 受理):")?;
+        for m in &self.moves {
+            writeln!(
+                f,
+                "  {}: {} / {} / {}",
+                m.name, m.drawn, m.feasible, m.accepted
+            )?;
+        }
+        writeln!(
+            f,
+            "関門の最良の更新 {} 回 (初期解を含む。値は仕様の目的関数値):",
+            self.improvements.len()
+        )?;
+        let updates = &self.improvements;
+        let (head, tail) = if updates.len() > 2 * SHOWN_UPDATES {
+            (SHOWN_UPDATES, updates.len() - SHOWN_UPDATES)
+        } else {
+            (updates.len(), updates.len())
+        };
+        for update in &updates[..head] {
+            writeln!(f, "  試行 {}: {}", update.trial, update.objective)?;
+        }
+        if head < tail {
+            writeln!(f, "  … ({} 回を省略)", tail - head)?;
+        }
+        for update in &updates[tail..] {
+            writeln!(f, "  試行 {}: {}", update.trial, update.objective)?;
+        }
+        let full = &self.full_evaluations;
+        writeln!(
+            f,
+            "一からの評価 {} 回 (初期解 {} / 最良の候補 {}、うち空振り {} / 周期 {})",
+            full.total(),
+            full.initial,
+            full.candidates,
+            full.misses,
+            full.periodic
+        )?;
+        write!(
+            f,
+            "差分の値と一からの値の相対差の最大: {:e}",
+            self.max_drift
+        )
+    }
+}

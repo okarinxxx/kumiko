@@ -62,11 +62,16 @@ impl Assignment {
         Ok(())
     }
 
-    pub(super) fn spec(&self) -> &Spec {
+    pub(crate) fn spec(&self) -> &Spec {
         &self.spec
     }
 
-    pub(super) fn tables(&self) -> &[Option<Vec<usize>>] {
+    pub(crate) fn tables(&self) -> &[Option<Vec<usize>>] {
         &self.tables
+    }
+
+    /// 決定変数 (宣言の順の位置) の表。設定していなければ `None`。
+    pub(crate) fn table(&self, decision: usize) -> Option<&[usize]> {
+        self.tables.get(decision)?.as_deref()
     }
 }

@@ -1,17 +1,17 @@
 //! 題材のモデルの全構築の値が、手書きの評価器から取った期待値 (一からの評価) と、規則だけで導いた手計算 (`hand_derived_*`) に、ビット列で一致することを確かめる。
+#![forbid(unsafe_code)]
 
-mod nested_partition {
+mod expected_values {
     pub mod expect;
-    pub mod instance;
-    pub mod model;
     pub mod replay;
 }
 
 use std::path::PathBuf;
 
+use expected_values::replay::{Tables, evaluate_tables};
+use expected_values::{expect, replay};
 use kumiko::spec::Key;
-use nested_partition::replay::{Tables, evaluate_tables};
-use nested_partition::{expect, instance, model, replay};
+use nested_partition::{instance, model};
 
 const INSTANCES: [&str; 6] = [
     "small_100_10",
@@ -251,6 +251,9 @@ fn the_model_declares_named_constraints_terms_moves_and_decisions() {
     let mut expected_moves: Vec<(String, Written)> = Vec::new();
     for (level, decision, movable) in levels {
         for kind in ["insert", "swap", "merge", "split", "dissolve"] {
+            // swap・merge・split・dissolve は、生きた要素を含めば空の要素も一緒に動かすので、全ての要素を動かすと宣言する。
+            // insert だけが、生きた要素だけを動かす。
+            let movable = if kind == "insert" { movable } else { None };
             expected_moves.push((format!("{level}_{kind}"), vec![(decision, movable)]));
         }
     }
@@ -551,8 +554,8 @@ fn replay_long_sweep() {
         panic!(
             "環境変数 KUMIKO_NP_EXPECT_DIR が無いので、長い掃引を走らせられません。\n\
              長い期待値 (`*.expect.txt`) を作ったフォルダを渡してください。作り方は \
-             crates/kumiko/tests/data/nested_partition/README.md にあります。\n\
-             例: KUMIKO_NP_EXPECT_DIR=<フォルダ> cargo test --release -p kumiko --test nested_partition -- --ignored"
+             evaluators/nested-partition/data/README.md にあります。\n\
+             例: KUMIKO_NP_EXPECT_DIR=<フォルダ> cargo test --release -p nested-partition --test expected_values -- --ignored"
         );
     };
     let dir = PathBuf::from(dir);
