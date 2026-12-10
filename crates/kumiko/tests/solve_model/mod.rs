@@ -10,7 +10,8 @@
 
 use kumiko::name;
 use kumiko::spec::{
-    Assignment, Key, Partition, Quantity, Spec, SpecBuilder, Writes, evaluate, if_else, select,
+    Assignment, Key, Partition, Quantity, Scalar, Spec, SpecBuilder, Writes, evaluate, if_else,
+    literal, select,
 };
 
 pub struct Machine;
@@ -54,16 +55,25 @@ pub fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
 }
 
 pub fn model() -> Model {
-    build(false)
+    build(false, false)
 }
 
 /// 機械を 3 台とも使う解で、仕様の評価が 0 での割り算の誤りを返すモデル。
 /// 割る量は制約にも目的にも入らないので、評価器からは見えない。
 pub fn model_with_failing_quantity() -> Model {
-    build(true)
+    build(true, false)
 }
 
-fn build(failing_quantity: bool) -> Model {
+/// 乱歩が届かない宣言を 2 つ足したモデル。機械は 3 台なので「稼働する機械の数が 3 以下」は破れず、
+/// 「予備の費用」の項は常に 0 である。どちらも評価器の値を変えないので、手書きの評価器はそのまま合う。
+pub fn model_with_idle_declarations() -> Model {
+    build(false, true)
+}
+
+pub const IDLE_CONSTRAINT: &str = "稼働の上限";
+pub const IDLE_TERM: &str = "予備の費用";
+
+fn build(failing_quantity: bool, idle_declarations: bool) -> Model {
     let mut spec = SpecBuilder::new();
     ok(spec.key_space::<Machine>(name!("機械"), MACHINES));
     ok(spec.key_space::<Job>(name!("作業"), JOBS));
@@ -92,6 +102,10 @@ fn build(failing_quantity: bool) -> Model {
     ok(spec.constraint(name!("負荷の上限"), machine_load.le(CAPACITY)));
     ok(spec.objective_term(name!("相性の費用"), 1.0, machine_pairs.sum_all_keys()));
     ok(spec.objective_term(name!("稼働の費用"), OPEN_WEIGHT, open.to_real()));
+    if idle_declarations {
+        ok(spec.constraint(name!("稼働の上限"), open.le(MACHINES as i64)));
+        ok(spec.objective_term(name!("予備の費用"), 1.0, literal::<Scalar, f64>(0.0)));
+    }
     ok(spec.declare_move(name!("付け替え"), [Writes::all(&part)]));
     ok(spec.declare_move(name!("入れ替え"), [Writes::all(&part)]));
     Model {
