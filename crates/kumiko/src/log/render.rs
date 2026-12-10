@@ -254,8 +254,8 @@ impl<'s> Renderer<'s> {
             Op::MultisetClass(selection) => {
                 self.note(Notation::MultisetClass);
                 let space = rows_of(node);
-                let own = self.selected("多重集合", false, selection, at);
                 self.bound(space, |this, other| {
+                    let own = this.selected("多重集合", false, selection, at);
                     let theirs =
                         this.selected("多重集合", false, selection, &Rendered::atom(other));
                     Rendered::atom(format!(

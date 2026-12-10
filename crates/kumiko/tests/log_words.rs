@@ -367,6 +367,38 @@ fn parentheses_prefixes_names_and_bound_variables_follow_the_rules() {
 }
 
 #[test]
+fn a_multiset_class_over_its_own_key_space_gives_every_binder_its_own_name() {
+    let mut spec = SpecBuilder::new();
+    spec.key_space::<Machine>(name!("機械"), 3).expect("宣言");
+    spec.key_space::<Job>(name!("作業"), 3).expect("宣言");
+    let value = spec
+        .constant_table::<Machine, i64>(name!("値"), vec![1, 2, 1])
+        .expect("正しい表");
+    let target = spec
+        .constant_table::<Job, Key<Machine>>(
+            name!("行き先"),
+            vec![machine(1), machine(0), machine(1)],
+        )
+        .expect("正しい表");
+    let jobs_of = spec
+        .partition::<Machine, Job>(name!("割当"))
+        .expect("正しい決定変数");
+    let near = spec
+        .define(name!("近傍"), select(&target, &jobs_of).distinct())
+        .expect("正しい量");
+    spec.define(name!("近傍の型"), select(&value, &near).multiset_class())
+        .expect("正しい量");
+    let log = log_of(&spec.finish().expect("誤りの無い仕様"));
+    assert_lines(
+        &section(&log, "量"),
+        &[
+            "近傍[機械]: 機械 の集合 = { 行き先[作業] : 作業 ∈ 割当[機械] }",
+            "近傍の型[機械]: 機械 = 最小{ 機械′ ∈ 全 機械 : 多重集合{ 値[機械″] : 機械″ ∈ 近傍[機械′] } = 多重集合{ 値[機械″] : 機械″ ∈ 近傍[機械] } }",
+        ],
+    );
+}
+
+#[test]
 fn a_name_with_spaces_or_symbols_is_quoted_and_a_plain_name_is_not() {
     let spec = spec_for_grouping().expect("誤りの無い仕様");
     let log = log_of(&spec);

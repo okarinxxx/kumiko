@@ -281,6 +281,8 @@ impl<G: 'static, J: 'static, V: Plain> Selection<Key<G>, J, V> {
     ///
     /// 値無しも 1 つの値に数える (他の集約と違って、飛ばさない)。実数は厳密に等しいものを同じ値と見る。
     /// g 自身が合うので、値無しにはならない。空の集合どうしは等しい。
+    ///
+    /// g より小さいキーの選んだ値も評価する。その評価の誤りは、g の評価の誤りとして出る。
     pub fn multiset_class(self) -> Expr<Key<G>, Key<G>> {
         Expr::new(Op::MultisetClass(self.selection))
     }
