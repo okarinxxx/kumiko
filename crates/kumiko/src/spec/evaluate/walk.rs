@@ -579,13 +579,21 @@ fn unary(op: UnaryOp, value: Val) -> Step<Val> {
         }
         (UnaryOp::Ceil, Val::Real(value)) => Ok(Val::Real(value.ceil())),
         (UnaryOp::Floor, Val::Real(value)) => Ok(Val::Real(value.floor())),
+        (UnaryOp::Sqrt, Val::Real(value)) => {
+            if value < 0.0 {
+                Err(Fault::SqrtOfNegative { value })
+            } else {
+                Ok(Val::Real(value.sqrt()))
+            }
+        }
         (
             UnaryOp::Negate
             | UnaryOp::Not
             | UnaryOp::ToReal
             | UnaryOp::ToInt
             | UnaryOp::Ceil
-            | UnaryOp::Floor,
+            | UnaryOp::Floor
+            | UnaryOp::Sqrt,
             _,
         ) => broken("単項の演算の型が合わない"),
     }

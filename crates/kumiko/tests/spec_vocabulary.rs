@@ -96,6 +96,7 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
         name!("丸めた整数"),
         mean_load.ceil().min(mean_load.floor()).to_int(),
     )?;
+    let _: Quantity<Key<Machine>, f64> = spec.define(name!("負荷の根"), mean_load.sqrt())?;
     let _: Quantity<Key<Machine>, Option<f64>> =
         spec.define(name!("値無しのある実数"), first_load.to_real().max(1.5))?;
     let _: Quantity<Key<Machine>, i64> =
@@ -263,6 +264,7 @@ fn declared_expressions_carry_their_domain_and_value_type() {
             plain(BaseType::Real, false),
         ),
         ("丸めた整数", keys::<Machine>(), plain(BaseType::Int, false)),
+        ("負荷の根", keys::<Machine>(), plain(BaseType::Real, false)),
         (
             "値無しのある実数",
             keys::<Machine>(),
@@ -447,6 +449,7 @@ fn every_way_to_write_an_operation_builds_its_own_word() {
         "ToInt": real.to_int();
         "Ceil": real.ceil();
         "Floor": real.floor();
+        "Sqrt": real.sqrt();
         "ValueOr": maybe.value_or(0), maybe.value_or(&int);
         "HasValue": maybe.has_value();
         "Size": jobs_of.size();

@@ -214,6 +214,22 @@ fn conversions_that_lose_the_value_are_errors() {
     );
 }
 
+#[test]
+fn the_square_root_of_a_negative_real_is_an_error() {
+    let error = failure_of(|spec| {
+        let a = ok(spec.constant_table::<Cell, f64>(name!("甲"), vec![4.0, -0.0, -1e-9, 1.0]));
+        ok(spec.define(name!("根"), a.sqrt()));
+    });
+    assert_eq!(
+        error,
+        quantity_fault("根", 2, Fault::SqrtOfNegative { value: -1e-9 })
+    );
+    assert_eq!(
+        error.to_string(),
+        "量 \"根\" のキーの位置 2 の評価で、負の実数 -0.000000001 の平方根は求められません。"
+    );
+}
+
 /// `i64::MAX` は `2^63` に丸まるので、実数で正確に表せない。
 #[test]
 fn the_largest_integer_does_not_convert_to_a_real() {

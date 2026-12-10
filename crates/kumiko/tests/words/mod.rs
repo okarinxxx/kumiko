@@ -41,6 +41,7 @@ pub fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'stati
                 UnaryOp::HasValue => "HasValue",
                 UnaryOp::Size => "Size",
                 UnaryOp::First => "First",
+                UnaryOp::Sqrt => "Sqrt",
             }
         }
         Op::Binary(op, lhs, rhs) => {
@@ -144,7 +145,7 @@ pub fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'stati
     word
 }
 
-pub const EVERY_WORD: [&str; 59] = [
+pub const EVERY_WORD: [&str; 60] = [
     "Literal(Int)",
     "Literal(Real)",
     "Literal(Bool)",
@@ -161,6 +162,7 @@ pub const EVERY_WORD: [&str; 59] = [
     "HasValue",
     "Size",
     "First",
+    "Sqrt",
     "Add",
     "Subtract",
     "Multiply",

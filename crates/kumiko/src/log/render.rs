@@ -307,6 +307,10 @@ impl<'s> Renderer<'s> {
                 self.note(Notation::Floor);
                 Rendered::atom(format!("⌊{}⌋", inner.text))
             }
+            UnaryOp::Sqrt => {
+                self.note(Notation::Sqrt);
+                prefix("√", &inner)
+            }
             UnaryOp::HasValue => {
                 self.note(Notation::HasValue);
                 call("有値", &inner)
