@@ -3,6 +3,7 @@
 
 pub mod bare;
 pub mod foundation;
+pub mod gate_share;
 pub mod measure;
 pub mod record;
 
