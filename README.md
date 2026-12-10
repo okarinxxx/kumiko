@@ -14,16 +14,16 @@
 
 ## 定期の検査
 
-入口は `cargo xtask periodic` である。基盤のクレート (`kind = "foundation"`) を、基盤のテストだけで見る。`.github/workflows/periodic.yml` が、週 1 回と手動の起動で同じ入口を呼ぶ。`cargo xtask verify` は、この検査を走らせない。
+入口は `cargo xtask periodic` である。基盤のクレート (`kind = "foundation"`) の `src` を、基盤のテストだけで見る。カバレッジは doctest を数えない。`.github/workflows/periodic.yml` が、週 1 回、手動の起動、定期の検査のファイルを変えた PR で、同じ入口を呼ぶ。`cargo xtask verify` は、この検査を走らせない。
 
 | 検査 | 見るもの | 今 | 理由と、置く条件 |
 |---|---|---|---|
 | カバレッジ | 基盤のテストが通らない関数と行 | 走らせる | 対象が今ある |
 | 変異 | 基盤のソースへの変異を、基盤のテストが捕まえる割合 | 走らせる | 対象が今ある |
 | 証明の対応 | 基盤の `unsafe` の Lean の証明が閉じること | 走らせる。記録が 0 件の間は、空で通る | `proofs/unsafe-sites.json` に記録が 1 件でも出ると落ちる。Lean を走らせる段を、そのときに足す |
-| Miri | 基盤の `unsafe` の未定義動作 | 置かない | 基盤に `unsafe` が無く、依存も無いので、対象が無い。Miri は nightly が要る。記録が 1 件でも出ると、この段が落ちて知らせる。Miri を走らせる段を、そのときに足す |
+| Miri | 基盤の `unsafe` の未定義動作 | 置かない | 基盤に `unsafe` が無く、通常の依存も無いので、対象が無い。Miri は nightly が要る。記録か、基盤のクレートの通常の依存が 1 件でも出ると、この段が落ちて知らせる。Miri を走らせる段を、そのときに足す |
 
-写した Rust の定義が変わっていないことは、`cargo xtask verify` の `unsafe` の検査が、記録の字句のハッシュで見る。
+写した Rust の定義が変わっていないことは、`cargo xtask verify` の `unsafe` の検査が、記録の字句のハッシュで見る。証明の対応と Miri の段は、同じ `unsafe` の検査に指摘があると落ちる。
 
 `cargo xtask periodic <段>` は、1 つの段だけを走らせる。段の名前は `coverage`・`mutants`・`proofs`・`miri` である。
 
