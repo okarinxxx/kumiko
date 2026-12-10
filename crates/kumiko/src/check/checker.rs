@@ -54,7 +54,10 @@ struct Here {
 ///
 /// 比べる値の許容差は、関門の主張の許容差 ([`Tolerance`]) と同じ式である。
 ///
-/// `Err` を返した後は、続けない。写しは、確かめられた最後の状態のままか、評価器の食い違った状態になる。
+/// 1 試行の仕様の全構築は 1 回である。手を当てた後に評価し、その写しを、確定の後は確定の写しにする。
+/// 確定の後と取り消しの後は、写した決定変数の表を比べるだけである。
+///
+/// `Err` を返した後は、続けない。確定の写しは、確かめられた最後の状態のままである。
 #[derive(Debug)]
 pub struct Check<'a> {
     spec: &'a Spec,
@@ -64,13 +67,21 @@ pub struct Check<'a> {
     trial: u64,
     matched: u64,
     settled: Option<Settlement>,
+    evaluations: u64,
 }
 
-fn snapshot<E: Evaluator>(spec: &Spec, evaluator: &E) -> Result<Snapshot, Reason> {
+/// 評価器の決定変数を写す。仕様の評価はしない。
+fn write<E: Evaluator>(spec: &Spec, evaluator: &E) -> Result<Assignment, Reason> {
     let mut assignment = Assignment::new(spec);
     evaluator
         .write_assignment(&mut assignment)
         .map_err(Reason::WriteFailed)?;
+    Ok(assignment)
+}
+
+/// 評価器の状態を写して、仕様で全構築する。
+fn observe<E: Evaluator>(spec: &Spec, evaluator: &E) -> Result<Snapshot, Reason> {
+    let assignment = write(spec, evaluator)?;
     let evaluation = evaluate(spec, &assignment).map_err(Reason::SpecEvaluation)?;
     Ok(Snapshot {
         assignment,
@@ -78,14 +89,14 @@ fn snapshot<E: Evaluator>(spec: &Spec, evaluator: &E) -> Result<Snapshot, Reason
     })
 }
 
-/// 2 つの写しの、表が違う決定変数。
-fn differences(spec: &Spec, expected: &Snapshot, actual: &Snapshot) -> Vec<TableDifference> {
+/// 2 つの割当の、表が違う決定変数。
+fn differences(spec: &Spec, expected: &Assignment, actual: &Assignment) -> Vec<TableDifference> {
     spec.decisions()
         .iter()
         .enumerate()
         .filter_map(|(position, decl)| {
-            let from = expected.assignment.table(position)?;
-            let to = actual.assignment.table(position)?;
+            let from = expected.table(position)?;
+            let to = actual.table(position)?;
             let changes = Changes::collect(changed(from, to))?;
             Some(TableDifference {
                 decision: decl.name.clone(),
@@ -106,7 +117,7 @@ impl<'a> Check<'a> {
         evaluator: &E,
         tolerance: Tolerance,
     ) -> Result<Self, Box<Finding>> {
-        let committed = snapshot(spec, evaluator).map_err(|reason| {
+        let committed = observe(spec, evaluator).map_err(|reason| {
             Box::new(Finding {
                 site: Site {
                     trial: 0,
@@ -125,7 +136,17 @@ impl<'a> Check<'a> {
             trial: 0,
             matched: 0,
             settled: None,
+            evaluations: 1,
         })
+    }
+
+    /// 仕様の全構築をした回数。作った直後の 1 回と、`try_move` の後の 1 回ずつである。
+    ///
+    /// 確定と取り消しの後は、写した決定変数の表を比べるだけで、仕様を評価しない。
+    /// 確定の前に `try_move` の後の写しが無いときだけ、確定の後に 1 回評価する。
+    #[must_use]
+    pub fn evaluations(&self) -> u64 {
+        self.evaluations
     }
 
     /// `try_move` を呼んだ回数。
@@ -162,7 +183,8 @@ impl<'a> Check<'a> {
         if position >= declared {
             return Err(self.unknown(here, Reason::UnknownMoveKind { position, declared }));
         }
-        let after = match snapshot(self.spec, evaluator) {
+        self.evaluations += 1;
+        let after = match observe(self.spec, evaluator) {
             Ok(after) => after,
             Err(reason) => {
                 self.applied = Some(Applied {
@@ -196,25 +218,31 @@ impl<'a> Check<'a> {
         if let Some(position) = position {
             self.settled = Some((self.trial, position, Settled::Committed));
         }
-        let actual = snapshot(self.spec, evaluator).map_err(|reason| self.unknown(here, reason))?;
+        let actual = write(self.spec, evaluator).map_err(|reason| self.unknown(here, reason))?;
         let clean = applied.as_ref().is_some_and(|applied| applied.clean);
-        let cause = applied
-            .and_then(|applied| applied.snapshot)
-            .and_then(|expected| {
-                let differences = differences(self.spec, &expected, &actual);
-                (!differences.is_empty()).then_some(Cause::StateDiffers {
+        let Some(expected) = applied.and_then(|applied| applied.snapshot) else {
+            self.evaluations += 1;
+            let evaluation = evaluate(self.spec, &actual)
+                .map_err(|e| self.unknown(here, Reason::SpecEvaluation(e)))?;
+            self.committed = Snapshot {
+                assignment: actual,
+                evaluation,
+            };
+            return Ok(());
+        };
+        let differences = differences(self.spec, &expected.assignment, &actual);
+        if !differences.is_empty() {
+            return Err(self.mismatch(
+                here,
+                Cause::StateDiffers {
                     expected: Expected::AfterMove,
                     differences,
-                })
-            });
-        self.committed = actual;
-        match cause {
-            Some(cause) => Err(self.mismatch(here, cause)),
-            None => {
-                self.matched += u64::from(clean);
-                Ok(())
-            }
+                },
+            ));
         }
+        self.committed = expected;
+        self.matched += u64::from(clean);
+        Ok(())
     }
 
     /// `rollback` の直後に呼ぶ。状態を写し、確定の写しと同じことを確かめる。
@@ -229,8 +257,8 @@ impl<'a> Check<'a> {
         if let Some(position) = position {
             self.settled = Some((self.trial, position, Settled::RolledBack));
         }
-        let actual = snapshot(self.spec, evaluator).map_err(|reason| self.unknown(here, reason))?;
-        let differences = differences(self.spec, &self.committed, &actual);
+        let actual = write(self.spec, evaluator).map_err(|reason| self.unknown(here, reason))?;
+        let differences = differences(self.spec, &self.committed.assignment, &actual);
         if differences.is_empty() {
             self.matched += u64::from(applied.is_some_and(|applied| applied.clean));
             return Ok(());

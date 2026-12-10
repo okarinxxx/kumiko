@@ -48,6 +48,11 @@ fn a_correct_evaluator_matches_in_thousands_of_trials() {
             assert!(driven.commits > 100 && driven.rollbacks > 100);
             assert_eq!(driven.full_evaluations, 80);
             assert_eq!(driven.commits + driven.rollbacks, 4_000);
+            assert_eq!(
+                check.evaluations(),
+                1 + 4_000,
+                "仕様の全構築は、初期解の 1 回と、1 試行に 1 回 (確定と取り消しの後は評価しない)"
+            );
         }
     }
 }
