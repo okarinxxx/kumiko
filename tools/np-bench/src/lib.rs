@@ -5,6 +5,7 @@ pub mod bare;
 
 use std::path::Path;
 
+use kumiko::search::Config;
 use nested_partition::instance::{self, Instance};
 
 /// 探索の設定。素の駆動も、基盤に差した探索も、同じ値を使う。
@@ -31,12 +32,14 @@ impl Setting {
         }
     }
 
-    /// 乱数の種。試作の素の駆動と同じ混ぜ方 (`seed × 0x9E37_79B9_7F4A_7C15 + 1`)。
+    /// 既定の求解の設定。種は混ぜずに渡す (`anneal` が `Rng::from_search_seed` で混ぜる。素の駆動も同じ)。
     #[must_use]
-    pub fn rng_seed(&self) -> u64 {
-        self.seed
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add(1)
+    pub fn config(&self, unit: f64) -> Config {
+        Config {
+            scale: unit,
+            attempts_per_stage: self.attempts_per_stage,
+            ..Config::new(self.seed, self.stages, self.t0, self.t1)
+        }
     }
 }
 

@@ -67,7 +67,7 @@ pub fn run<const TRACE: bool>(
         draw_failures: 0,
         hash: 0,
     };
-    let mut rng = Rng::new(setting.rng_seed());
+    let mut rng = Rng::from_search_seed(setting.seed);
     let mut hash = Hash(0xcbf2_9ce4_8422_2325);
     let mut current = evaluator.full_evaluate().expect("初期解が実行不能です");
     if TRACE {
