@@ -4,9 +4,10 @@
 mod nested_partition {
     pub mod expect;
     pub mod instance;
+    pub mod model;
 }
 
-use nested_partition::{expect, instance};
+use nested_partition::{expect, instance, model};
 
 const INSTANCES: [&str; 6] = [
     "small_100_10",
@@ -30,6 +31,123 @@ fn every_data_file_loads() {
         let expectation = expect::load_path(&expected_path(name)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(expectation.instance, name);
         assert_eq!(expectation.checkpoints.len(), 3, "{name}: 時点の数");
+    }
+}
+
+fn build(name: &str) -> (instance::Instance, model::Model) {
+    let instance = instance::load(name).unwrap_or_else(|e| panic!("{e}"));
+    let model = model::build(&instance).unwrap_or_else(|e| panic!("仕様を確定できません: {e:?}"));
+    (instance, model)
+}
+
+/// 手が書く決定変数と、動かせる要素の絞りの量 (名前)。
+type Written<'a> = Vec<(&'a str, Option<&'a str>)>;
+
+/// モデルの形。名前の付いた宣言が、題材の定義のとおりに並ぶ。
+#[test]
+fn the_model_declares_named_constraints_terms_moves_and_decisions() {
+    let (instance, model) = build("small_100_10");
+    let spec = &model.spec;
+
+    let decisions: Vec<&str> = spec.decisions().iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(
+        decisions,
+        [
+            "products_of_vps",
+            "vps_of_sps",
+            "sps_of_usps",
+            "usps_of_slabs"
+        ]
+    );
+
+    let constraints: Vec<&str> = spec.constraints().iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(
+        constraints,
+        [
+            "vp_single_order_with_type",
+            "sp_no_conflict",
+            "sp_has_defray_row",
+            "sp_weight_within_defray",
+            "sp_length_within_defray",
+            "sp_width_in_order_range",
+            "sp_weight_within_order",
+            "sp_alloys_at_most_two",
+            "usp_no_conflict",
+            "usp_has_orders",
+            "vp_has_usplen_row",
+            "usp_length_within_max",
+            "usp_single_sp",
+            "usp_alloys_at_most_two",
+            "slab_no_conflict",
+            "slab_usp_count_within_limit",
+            "slab_has_furnace_row",
+            "slab_length_within_furnace",
+            "slab_width_in_order_range",
+            "slab_alloys_at_most_two",
+            "slab_weight_within_furnace",
+        ]
+    );
+    assert_eq!(constraints.len(), 21);
+
+    let terms: Vec<(&str, f64)> = spec
+        .objective_terms()
+        .iter()
+        .map(|d| (d.name.as_str(), d.weight))
+        .collect();
+    assert_eq!(
+        terms,
+        [
+            ("volume", 1.0),
+            ("setup", 0.01),
+            ("surplus", 1.0 * instance.unit),
+            ("length_shortage", 50.0 * instance.unit),
+        ]
+    );
+
+    let moves: Vec<(&str, Written)> = spec
+        .moves()
+        .iter()
+        .map(|declared| {
+            let writes = declared
+                .writes
+                .iter()
+                .map(|write| {
+                    (
+                        spec.decisions()[write.decision.index()].name.as_str(),
+                        write
+                            .movable
+                            .map(|quantity| spec.quantities()[quantity.index()].name.as_str()),
+                    )
+                })
+                .collect();
+            (declared.name.as_str(), writes)
+        })
+        .collect();
+    let levels = [
+        ("vp", "products_of_vps", None),
+        ("sp", "vps_of_sps", Some("vp_live")),
+        ("usp", "sps_of_usps", Some("sp_live")),
+        ("slab", "usps_of_slabs", Some("usp_live")),
+    ];
+    let mut expected_moves: Vec<(String, Written)> = Vec::new();
+    for (level, decision, movable) in levels {
+        for kind in ["insert", "swap", "merge", "split", "dissolve"] {
+            expected_moves.push((format!("{level}_{kind}"), vec![(decision, movable)]));
+        }
+    }
+    expected_moves.push((
+        "nested_dissolve_slab".to_owned(),
+        vec![("sps_of_usps", Some("sp_live"))],
+    ));
+    expected_moves.push((
+        "nested_dissolve_usp".to_owned(),
+        vec![("vps_of_sps", Some("vp_live"))],
+    ));
+    assert_eq!(moves.len(), 22);
+    assert_eq!(moves.len(), expected_moves.len());
+    for (actual, expected) in moves.iter().zip(&expected_moves) {
+        assert_eq!(actual.0, expected.0);
+        assert_eq!(actual.1, expected.1, "手 {} の書く決定変数", actual.0);
     }
 }
 
