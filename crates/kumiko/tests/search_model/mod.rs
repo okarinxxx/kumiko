@@ -42,6 +42,9 @@ pub enum Fault {
     RollbackKeepsPairTotal,
     /// 目的の項を落とす: 稼働の費用の項を数えない (差分でも、一からでも)。
     DropsOpenTerm,
+    /// 手を引いた回数を `u8` で数える (評価器の値には入れない)。256 回目の手で、整数があふれる。
+    /// あふれの検査が有効なビルドでは panic し、無効なビルドでは黙って 0 に戻る。
+    OverflowsMoveCounter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,6 +142,8 @@ pub struct Shop {
     saved: State,
     pending: Option<MoveKind>,
     reported: f64,
+    /// `Fault::OverflowsMoveCounter` が数える、手を引いた回数 (`u8`)。
+    drawn: u8,
     pub seen: Seen,
 }
 
@@ -158,6 +163,7 @@ impl Shop {
             saved: state,
             pending: None,
             reported: 0.0,
+            drawn: 0,
             seen: Seen::default(),
         };
         shop.seen.naive_best = shop.objective();
@@ -166,6 +172,11 @@ impl Shop {
 
     pub fn machine_of(&self) -> [usize; JOBS] {
         self.state.machine_of
+    }
+
+    /// `Fault::OverflowsMoveCounter` が数えた、手を引いた回数 (`u8` なので 256 で 0 に戻る)。
+    pub fn drawn(&self) -> u8 {
+        self.drawn
     }
 
     pub fn load(&self) -> [i64; MACHINES] {
@@ -204,6 +215,9 @@ impl Shop {
 impl Evaluator for Shop {
     fn try_move(&mut self, rng: &mut Rng) -> Trial {
         assert!(self.pending.is_none(), "手を当てたまま、次の手を引かれた");
+        if self.fault == Fault::OverflowsMoveCounter {
+            self.drawn += 1;
+        }
         self.saved = self.state;
         let skips_join_cost = self.fault == Fault::DropsPairUpdate;
         let kind = if rng.below(2) == 0 {

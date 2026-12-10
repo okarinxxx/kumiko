@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod overflow;
 mod unsafe_check;
 mod workspace;
 
@@ -16,6 +17,7 @@ struct CargoStep {
 enum Step {
     Cargo(CargoStep),
     UnsafeCheck,
+    Overflow,
 }
 
 impl Step {
@@ -23,11 +25,12 @@ impl Step {
         match self {
             Self::Cargo(step) => step.name,
             Self::UnsafeCheck => "unsafe の検査",
+            Self::Overflow => "テスト (整数のあふれの検査つき)",
         }
     }
 }
 
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 6] = [
     Step::Cargo(CargoStep {
         name: "整形の検査 (cargo fmt)",
         args: &["fmt", "--all", "--check"],
@@ -53,6 +56,7 @@ const STEPS: [Step; 5] = [
         name: "テスト (Release)",
         args: &["test", "--workspace", "--locked", "--release"],
     }),
+    Step::Overflow,
 ];
 
 /// `cargo run` は実行時に、ビルドに使った cargo の実体のパスを CARGO で渡す。
@@ -118,6 +122,7 @@ fn verify() -> bool {
         let passed = match step {
             Step::Cargo(cargo_step) => run_cargo(cargo_step, &root),
             Step::UnsafeCheck => run_unsafe_check(None),
+            Step::Overflow => overflow::run(&root),
         };
         if !passed {
             println!("== 失敗: {} ==", step.name());
