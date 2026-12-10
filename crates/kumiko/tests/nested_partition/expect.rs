@@ -222,6 +222,9 @@ pub fn parse(file: &str, text: &str) -> Result<Expectation, LoadError> {
             }
         }
     }
+    if let Some((line, _)) = lines.find(|(_, text)| !text.trim().is_empty()) {
+        return Err(fail(file, line, "end 行の後に行が残っています"));
+    }
     Ok(Expectation {
         file: file.to_owned(),
         instance: instance.to_owned(),

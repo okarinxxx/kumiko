@@ -539,6 +539,22 @@ mod load_errors {
         assert_eq!(error.file, "open.expect.txt");
         assert!(error.message.contains("途中で終わって"), "{error}");
     }
+
+    #[test]
+    fn a_line_after_end_in_an_expectation_names_the_file_and_line() {
+        let text = text_of("expected/small_100_10.expect.txt");
+        let line = text.lines().count() + 1;
+        let broken = format!("{}
+
+trial 0 - 0 0
+", text.trim_end());
+        let error = expect::parse("broken.expect.txt", &broken).expect_err("読めない");
+        assert_eq!(
+            (error.file.as_str(), error.line),
+            ("broken.expect.txt", line + 1)
+        );
+        assert!(error.message.contains("end 行の後"), "{error}");
+    }
 }
 
 /// 長い掃引。環境変数 `KUMIKO_NP_EXPECT_DIR` が指すフォルダの `*.expect.txt` を全て、全ての時点と試行で再生する。
