@@ -1,11 +1,12 @@
 use std::fmt;
+use std::num::NonZeroU64;
 use std::time::Instant;
 
 use super::Trial;
 use super::config::{Config, ConfigError};
 use super::evaluator::Evaluator;
 use super::rng::Rng;
-use super::stats::{FullEvaluations, Improvement, MoveStats, Stats};
+use super::stats::{Checking, FullEvaluations, Improvement, MoveStats, Sampling, Stats};
 use crate::check::{Check, Finding};
 use crate::solve::{Gate, Rejection, Verdict, Verified};
 use crate::spec::{Assignment, AssignmentError};
@@ -37,7 +38,8 @@ pub enum Stop {
     /// 関門が通さなかった。その解は関門に残らない。
     Rejected(Rejection),
     /// 照合 ([`Check`]) が、評価器の試行を仕様の全構築と比べて、不一致か不明と判定した。
-    /// `debug_assertions` が有効なビルド (Debug) だけで起きる。止めたとき、評価器は手を当てた後などの状態のまま
+    /// `debug_assertions` が有効なビルド (Debug) の全ての試行と、無効なビルド (Release) で抜き取った試行
+    /// ([`Config::sample_every`]) で起きる。止めたとき、評価器は手を当てた後などの状態のまま
     /// 残る (取り消さない)。同じ評価器を、次の求解に使わない。
     Check(Box<Finding>),
 }
@@ -55,12 +57,15 @@ pub enum End {
 
 /// 焼きなましの結果。[`Display`](fmt::Display) で、人が読む文になる。
 ///
+///
 /// 最良解は持たない。関門が持つ ([`Outcome::best`](crate::solve::Outcome::best))。
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct Report {
     pub end: End,
     pub stats: Stats,
+    /// この探索が、評価器の試行を仕様と比べた範囲。
+    pub checking: Checking,
 }
 
 impl Report {
@@ -88,12 +93,27 @@ struct Best {
     threshold: f64,
 }
 
+/// 熱いループが、試行をまたいで持つ値。
+struct Climb {
+    /// 今の解の目的関数値 (差分で持つ)。
+    current: f64,
+    /// 受理した値がこれを下回ったら、一からの評価を呼ぶ。
+    threshold: f64,
+    /// 一からの評価を呼ぶまでに、あと何回確定できるか。
+    commits_left: u64,
+    /// `commits_left` を戻す値。
+    resync_commits: u64,
+}
+
 /// 熱いループの外で持つ観測と、関門へ出す道。
 struct Ledger<'g, 'a> {
     gate: &'g mut Gate<'a>,
     config: &'g Config,
-    /// 評価器の試行を仕様と比べる照合。Debug のビルドで、始めるときに作る。
+    /// 評価器の試行を仕様と比べる照合。Debug のビルドでは、始めるときに作って最後まで持つ。
+    /// Release のビルドでは、抜き取った試行の間だけ持つ。
     check: Option<Check<'a>>,
+    /// 抜き取りの観測。Release のビルドで、周期が有るときだけ持つ。
+    sampling: Option<Sampling>,
     stages: u64,
     improvements: Vec<Improvement>,
     full_evaluations: FullEvaluations,
@@ -170,31 +190,28 @@ impl Ledger<'_, '_> {
     #[inline(always)]
     fn check_try_move<E: Evaluator>(&mut self, evaluator: &E, trial: Trial) -> Result<(), Halt> {
         match &mut self.check {
-            Some(check) if cfg!(debug_assertions) => {
-                check.after_try_move(evaluator, trial).map_err(halt_on)
-            }
-            _ => Ok(()),
+            Some(check) => check.after_try_move(evaluator, trial).map_err(halt_on),
+            None => Ok(()),
         }
     }
 
     #[inline(always)]
     fn check_commit<E: Evaluator>(&mut self, evaluator: &E) -> Result<(), Halt> {
         match &mut self.check {
-            Some(check) if cfg!(debug_assertions) => check.after_commit(evaluator).map_err(halt_on),
-            _ => Ok(()),
+            Some(check) => check.after_commit(evaluator).map_err(halt_on),
+            None => Ok(()),
         }
     }
 
     #[inline(always)]
     fn check_rollback<E: Evaluator>(&mut self, evaluator: &E) -> Result<(), Halt> {
         match &mut self.check {
-            Some(check) if cfg!(debug_assertions) => {
-                check.after_rollback(evaluator).map_err(halt_on)
-            }
-            _ => Ok(()),
+            Some(check) => check.after_rollback(evaluator).map_err(halt_on),
+            None => Ok(()),
         }
     }
 
+    /// 一からの評価の後の照合。Debug のビルドだけが呼ぶ (抜き取りは、`try_move` から確定か取り消しまでを比べる)。
     #[inline(always)]
     fn check_full_evaluate<E: Evaluator>(
         &mut self,
@@ -244,8 +261,118 @@ impl Ledger<'_, '_> {
         Ok(full)
     }
 
+    /// 試行を 1 つ引いて、受理か取り消しで終える。実行可能な手を確定か取り消しで終えたら `true`、
+    /// 実行不能で取り消したら `false` (同じ段で、次の試行を引く)。
+    ///
+    /// `CHECKED` が真なら、評価器の口の直後に照合を呼ぶ。偽のインスタンスには照合の呼び出しが無く、
+    /// 熱いループの試行は、この形で照合の費用を負わない。
+    #[inline(always)]
+    fn attempt<E: Evaluator, const CHECKED: bool>(
+        &mut self,
+        evaluator: &mut E,
+        rng: &mut Rng,
+        climb: &mut Climb,
+        best: &mut Best,
+        moves: &mut [MoveStats],
+        temperature: f64,
+    ) -> Result<bool, Halt> {
+        let trial = evaluator.try_move(rng);
+        let Some(count) = moves.get_mut(trial.kind.position()) else {
+            evaluator.rollback();
+            return Err(Halt {
+                trial: moves.iter().map(|m| m.drawn).sum::<u64>() + 1,
+                reason: Stop::UnknownMoveKind {
+                    position: trial.kind.position(),
+                    declared: moves.len(),
+                },
+            });
+        };
+        count.drawn += 1;
+        let Some(objective) = trial.objective else {
+            if CHECKED {
+                self.check_try_move(evaluator, trial)?;
+            }
+            evaluator.rollback();
+            if CHECKED {
+                self.check_rollback(evaluator)?;
+            }
+            return Ok(false);
+        };
+        if !objective.is_finite() {
+            evaluator.rollback();
+            return Err(Halt {
+                trial: moves.iter().map(|m| m.drawn).sum(),
+                reason: Stop::NonFiniteTrial { objective },
+            });
+        }
+        if CHECKED {
+            self.check_try_move(evaluator, trial)?;
+        }
+        count.feasible += 1;
+        let delta = objective - climb.current;
+        let u = rng.unit();
+        if delta <= 0.0 || u < (-delta / temperature).exp() {
+            evaluator.commit();
+            if CHECKED {
+                self.check_commit(evaluator)?;
+            }
+            count.accepted += 1;
+            climb.current = objective;
+            climb.commits_left -= 1;
+            if objective < climb.threshold || climb.commits_left == 0 {
+                let trial = moves.iter().map(|m| m.drawn).sum();
+                climb.current = self.resync(evaluator, best, objective, trial)?;
+                climb.threshold = best.threshold;
+                climb.commits_left = climb.resync_commits;
+            }
+        } else {
+            evaluator.rollback();
+            if CHECKED {
+                self.check_rollback(evaluator)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// 抜き取った試行。確定の状態を写して照合を作り、`try_move` から確定か取り消しの後までを比べる。
+    /// 乱数には触れない (引く手も、受理の判定も、`attempt` と同じ道を通る)。
+    #[cold]
+    #[inline(never)]
+    fn sampled_attempt<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        rng: &mut Rng,
+        climb: &mut Climb,
+        best: &mut Best,
+        moves: &mut [MoveStats],
+        temperature: f64,
+    ) -> Result<bool, Halt> {
+        let tried = moves.iter().map(|m| m.drawn).sum();
+        if let Some(sampling) = &mut self.sampling {
+            sampling.taken += 1;
+        }
+        let check = Check::new_after(
+            self.gate.spec(),
+            evaluator,
+            self.config.claim_tolerance,
+            tried,
+        )
+        .map_err(halt_on)?;
+        self.check = Some(check);
+        let settled = self.attempt::<E, true>(evaluator, rng, climb, best, moves, temperature);
+        let matched = self.check.take().as_ref().map_or(0, Check::matched_trials);
+        if let Some(sampling) = &mut self.sampling {
+            sampling.matched += matched;
+        }
+        settled
+    }
+
     /// 焼きなましの熱いループ。試行ごとに触るのは、局所変数と、引いた手の種類の回数だけである。
     /// 関門の予算は、上限があるときだけ、`BUDGET_CHECK_STAGES` 段ごとに見る。
+    ///
+    /// 照合は、Debug のビルドでは全ての試行に付く。Release のビルドで、抜き取りの周期が有るときは、
+    /// 試行ごとに数えを 1 つ下げ、0 になった試行だけを `sampled_attempt` へ回す。周期が無いときは、
+    /// 数えが 0 に届かず、この 1 つの数え下げだけが残る。
     fn cool<E: Evaluator>(
         &mut self,
         evaluator: &mut E,
@@ -261,13 +388,19 @@ impl Ledger<'_, '_> {
             scale,
             attempts_per_stage,
             resync_commits,
+            sample_every,
             ..
         } = *self.config;
         let timed = self.gate.remaining().is_some();
         let mut rng = Rng::from_search_seed(seed);
-        let mut current = start_value;
-        let mut threshold = best.threshold;
-        let mut commits_left = resync_commits;
+        let mut climb = Climb {
+            current: start_value,
+            threshold: best.threshold,
+            commits_left: resync_commits,
+            resync_commits,
+        };
+        let period = sample_every.map_or(u64::MAX, NonZeroU64::get);
+        let mut until_sample = period;
         let ratio = (t1 / t0).ln();
         for stage in 0..stages {
             if timed && stage % BUDGET_CHECK_STAGES == 0 && self.gate.expired() {
@@ -275,52 +408,41 @@ impl Ledger<'_, '_> {
             }
             let temperature = scale * t0 * (ratio * stage as f64 / stages as f64).exp();
             for _ in 0..attempts_per_stage {
-                let trial = evaluator.try_move(&mut rng);
-                let Some(count) = moves.get_mut(trial.kind.position()) else {
-                    evaluator.rollback();
-                    return Err(Halt {
-                        trial: moves.iter().map(|m| m.drawn).sum::<u64>() + 1,
-                        reason: Stop::UnknownMoveKind {
-                            position: trial.kind.position(),
-                            declared: moves.len(),
-                        },
-                    });
-                };
-                count.drawn += 1;
-                let Some(objective) = trial.objective else {
-                    self.check_try_move(evaluator, trial)?;
-                    evaluator.rollback();
-                    self.check_rollback(evaluator)?;
-                    continue;
-                };
-                if !objective.is_finite() {
-                    evaluator.rollback();
-                    return Err(Halt {
-                        trial: moves.iter().map(|m| m.drawn).sum(),
-                        reason: Stop::NonFiniteTrial { objective },
-                    });
-                }
-                self.check_try_move(evaluator, trial)?;
-                count.feasible += 1;
-                let delta = objective - current;
-                let u = rng.unit();
-                if delta <= 0.0 || u < (-delta / temperature).exp() {
-                    evaluator.commit();
-                    self.check_commit(evaluator)?;
-                    count.accepted += 1;
-                    current = objective;
-                    commits_left -= 1;
-                    if objective < threshold || commits_left == 0 {
-                        let trial = moves.iter().map(|m| m.drawn).sum();
-                        current = self.resync(evaluator, best, objective, trial)?;
-                        threshold = best.threshold;
-                        commits_left = resync_commits;
-                    }
+                let settled = if cfg!(debug_assertions) {
+                    self.attempt::<E, true>(
+                        evaluator,
+                        &mut rng,
+                        &mut climb,
+                        best,
+                        moves,
+                        temperature,
+                    )?
                 } else {
-                    evaluator.rollback();
-                    self.check_rollback(evaluator)?;
+                    until_sample -= 1;
+                    if until_sample == 0 {
+                        until_sample = period;
+                        self.sampled_attempt(
+                            evaluator,
+                            &mut rng,
+                            &mut climb,
+                            best,
+                            moves,
+                            temperature,
+                        )?
+                    } else {
+                        self.attempt::<E, false>(
+                            evaluator,
+                            &mut rng,
+                            &mut climb,
+                            best,
+                            moves,
+                            temperature,
+                        )?
+                    }
+                };
+                if settled {
+                    break;
                 }
-                break;
             }
             self.stages = stage + 1;
         }
@@ -357,14 +479,21 @@ fn relative_difference(a: f64, b: f64) -> f64 {
 /// 一からの評価を呼ばず、関門へも出さない。
 ///
 /// Debug のビルド (`cfg!(debug_assertions)`) では、評価器の `try_move`・`commit`・`rollback`・`full_evaluate` の
-/// 直後に照合 ([`Check`]) を呼び、評価器の状態と値を、試行ごとに仕様の全構築と比べる。切る口は無い。
+/// 直後に照合 ([`Check`]) を呼び、評価器の状態と値を、試行ごとに仕様の全構築と比べる。切る口は無い
+/// ([`Config::sample_every`] も効かない)。
 /// 有限でない値の試行は、照合の前に止まる ([`Stop::NonFiniteTrial`])。不一致か不明が出たら、評価器を取り消さずに
-/// 止める ([`Stop::Check`])。Release のビルドでは、照合を呼ばない。
+/// 止める ([`Stop::Check`])。
+///
+/// Release のビルドでは、既定では照合を呼ばない。[`Config::sample_every`] が `Some(n)` なら、`n` 試行に 1 回、
+/// その試行を照合にかける。抜き取った試行では、その場で確定の状態を写して照合を作り、`try_move` から確定か
+/// 取り消しの後までを比べる (仕様の全構築は、抜き取り 1 回につき 2 回)。食い違いは [`Stop::Check`] で止める。
+/// 抜き取りは、乱数に触れず、試行と受理の列を変えない。同じ種なら、抜き取りの有無に依らず、同じ解になる。
+/// 抜き取りの数は [`Stats::sampling`] にある。抜き取りの照合は、一からの評価の後の口 (`full_evaluate`) を比べない。
 ///
 /// 照合は、`try_move` の差分の値を、`Config::claim_tolerance` (既定は相対 `1e-9`・絶対 0) で仕様の値と比べる。
 /// 差分の値には、確定のたびに丸めのずれが溜まる (戻すのは `Config::resync_commits` 回の確定ごと)。正しい評価器でも、
-/// ずれが許容差を越えるか、目的関数値が 0 に近い解では、Debug の焼きなましが不一致で止まる。
-/// 当たったときは、`resync_commits` を小さくするか、`claim_tolerance` に絶対の幅を持たせる。
+/// ずれが許容差を越えるか、目的関数値が 0 に近い解では、焼きなましが不一致で止まる (Debug の全ての試行と、
+/// Release の抜き取りで)。当たったときは、`resync_commits` を小さくするか、`claim_tolerance` に絶対の幅を持たせる。
 pub fn anneal<E: Evaluator>(gate: &mut Gate<'_>, evaluator: &mut E, config: &Config) -> Report {
     let started = Instant::now();
     let mut moves: Vec<MoveStats> = gate
@@ -378,10 +507,26 @@ pub fn anneal<E: Evaluator>(gate: &mut Gate<'_>, evaluator: &mut E, config: &Con
             accepted: 0,
         })
         .collect();
+    let checking = if cfg!(debug_assertions) {
+        Checking::EveryTrial
+    } else {
+        config
+            .sample_every
+            .map_or(Checking::Off, |every| Checking::Sampled { every })
+    };
+    let sampling = match checking {
+        Checking::Sampled { every } => Some(Sampling {
+            every,
+            taken: 0,
+            matched: 0,
+        }),
+        Checking::EveryTrial | Checking::Off => None,
+    };
     let mut ledger = Ledger {
         gate,
         config,
         check: None,
+        sampling,
         stages: 0,
         improvements: Vec::new(),
         full_evaluations: FullEvaluations::default(),
@@ -403,8 +548,10 @@ pub fn anneal<E: Evaluator>(gate: &mut Gate<'_>, evaluator: &mut E, config: &Con
             full_evaluations: ledger.full_evaluations,
             max_drift: ledger.max_drift,
             checked_trials: ledger.check.as_ref().map(Check::matched_trials),
+            sampling: ledger.sampling,
             elapsed: started.elapsed(),
         },
+        checking,
     }
 }
 
