@@ -1,7 +1,10 @@
-//! 題材 (4 段の入れ子の分割) の評価器を、基盤なしの素の駆動で回し、速さを測る道具の部品。
+//! 題材 (4 段の入れ子の分割) の評価器を、基盤なしの素の駆動と、基盤ありの既定の求解で回し、速さを測る道具の部品。
 #![forbid(unsafe_code)]
 
 pub mod bare;
+pub mod foundation;
+pub mod measure;
+pub mod record;
 
 use std::path::Path;
 
