@@ -1131,9 +1131,11 @@ fn eval_slab(
     // 段 G: 目的関数の項。
     out.volume = slab_thick * slab_width * length / 1.0e6;
     out.setup = slab_live_count as f64;
-    let mut pen = 0.0;
+    // 罰則は仕様の入れ子の和 (usp_penalty = Σ_sp 不足 + usp の不足、slab_penalty = Σ_usp usp_penalty + スラブの不足)。
+    let mut usp_sum = 0.0;
     let mut pieces = 0i64;
     for (i, ul) in usps.iter().enumerate() {
+        let mut usp_penalty = 0.0;
         let usp_mult = 1 + if filler_usp == Some(i as u32) {
             copies
         } else {
@@ -1168,16 +1170,16 @@ fn eval_slab(
                 pieces += repeat * total_mult * tab.vo_joutori[vo as usize];
             }
             if let (Some(lm), Some(len)) = (sl.length_min, sl.length) {
-                pen += cmax(lm - len, 0.0) / cmax(lm, 1.0);
+                usp_penalty += cmax(lm - len, 0.0) / cmax(lm, 1.0);
             }
         }
         if let (Some(lm), Some(hot)) = (ul.length_min, ul.hot) {
-            pen += cmax(lm - hot, 0.0) / cmax(lm, 1.0);
+            usp_penalty += cmax(lm - hot, 0.0) / cmax(lm, 1.0);
         }
+        usp_sum += usp_penalty;
     }
     let lower = if slab_live { length_min } else { 0.0 };
-    pen += cmax(lower - length, 0.0) / cmax(lower, 1.0);
-    out.penalty = pen;
+    out.penalty = usp_sum + cmax(lower - length, 0.0) / cmax(lower, 1.0);
     out.pieces = pieces;
     true
 }
