@@ -251,6 +251,9 @@ fn the_model_declares_named_constraints_terms_moves_and_decisions() {
     let mut expected_moves: Vec<(String, Written)> = Vec::new();
     for (level, decision, movable) in levels {
         for kind in ["insert", "swap", "merge", "split", "dissolve"] {
+            // swap・merge・split・dissolve は、生きた要素を含めば空の要素も一緒に動かすので、全ての要素を動かすと宣言する。
+            // insert だけが、生きた要素だけを動かす。
+            let movable = if kind == "insert" { movable } else { None };
             expected_moves.push((format!("{level}_{kind}"), vec![(decision, movable)]));
         }
     }
