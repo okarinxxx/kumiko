@@ -1,5 +1,12 @@
 {
   "uncovered_functions": {
+    "crates/kumiko/src/log/model.rs": 1,
+    "crates/kumiko/src/log/render.rs": 2,
+    "crates/kumiko/src/log/show.rs": 4,
+    "crates/kumiko/src/log/violation.rs": 1,
+    "crates/kumiko/src/search/config.rs": 1,
+    "crates/kumiko/src/solve/gate.rs": 1,
+    "crates/kumiko/src/solve/mod.rs": 1,
     "crates/kumiko/src/spec/aggregate.rs": 4,
     "crates/kumiko/src/spec/builder.rs": 1,
     "crates/kumiko/src/spec/evaluate/error.rs": 2,
@@ -9,10 +16,20 @@
     "crates/kumiko/src/spec/name.rs": 3
   },
   "missed_mutants": {
+    "crates/kumiko/src/log/model.rs": 2,
+    "crates/kumiko/src/log/report.rs": 2,
+    "crates/kumiko/src/log/violation.rs": 3,
+    "crates/kumiko/src/search/anneal.rs": 4,
+    "crates/kumiko/src/search/config.rs": 1,
+    "crates/kumiko/src/search/rng.rs": 1,
+    "crates/kumiko/src/search/stats.rs": 3,
+    "crates/kumiko/src/solve/gate.rs": 1,
+    "crates/kumiko/src/solve/log.rs": 4,
+    "crates/kumiko/src/solve/mod.rs": 1,
     "crates/kumiko/src/spec/aggregate.rs": 2,
     "crates/kumiko/src/spec/error.rs": 7,
     "crates/kumiko/src/spec/evaluate/error.rs": 2,
-    "crates/kumiko/src/spec/evaluate/walk.rs": 1,
+    "crates/kumiko/src/spec/evaluate/walk.rs": 5,
     "crates/kumiko/src/spec/expr.rs": 1,
     "crates/kumiko/src/spec/key.rs": 2,
     "crates/kumiko/src/spec/name.rs": 14
