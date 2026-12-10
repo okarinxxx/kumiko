@@ -138,7 +138,7 @@ fn the_initial_solution_is_written_to_all_four_partitions_and_evaluates() {
 }
 
 #[test]
-fn a_moved_state_and_a_rolled_back_state_are_both_written_for_every_kind_of_move() {
+fn a_moved_state_and_a_rolled_back_state_are_both_written_across_many_kinds_of_move() {
     for &name in names() {
         let (instance, model, mut evaluator) = start(name);
         let mut rng = Rng::new(7);

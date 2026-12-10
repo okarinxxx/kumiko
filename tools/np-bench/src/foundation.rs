@@ -1,7 +1,7 @@
 //! 基盤あり (既定の求解)。`solve` の中で、評価器を焼きなましに差して回す。
 //!
-//! 素の駆動 ([`crate::bare`]) と同じ区間を測る。計るのは `anneal` の呼び出し 1 回で、評価器の構築と
-//! `solve` の前後は入れない。その中に関門の中の時間が入る (初期解の提出を含む)。関門の時間は、
+//! 計るのは `anneal` の呼び出し 1 回で、評価器の構築と `solve` の前後は入れない。素の駆動 ([`crate::bare`]) の
+//! 区間と違うのは、初期解の一からの評価と、関門の中の時間 (初期解の提出を含む) が入ることである。関門の時間は、
 //! 関門の記録 ([`GateLog::time`](kumiko::solve::GateLog::time)) から別に読める。
 
 use std::time::Instant;
@@ -20,7 +20,7 @@ pub struct Timed {
     pub secs: f64,
 }
 
-/// 既定の求解で `setting.stages` 段を回す。予算は無制限で、焼きなましは時刻を取らない。
+/// 既定の求解で `setting.stages` 段を回す。予算は無制限なので、焼きなましは段ごとに予算の残りを確かめない。
 #[inline(never)]
 pub fn run<E: Evaluator>(
     spec: &Spec,

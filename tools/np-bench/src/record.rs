@@ -7,6 +7,8 @@
 //! - `secs`・`us_per_trial`: 探索の区間の全体。既定の求解では関門の中の時間を含む。
 //! - `gate_secs`: 関門の中の時間 (仕様の全構築を含む)。素の駆動では `-`。
 //! - `us_per_trial_excl_gate`: 関門の中の時間を除いた値。素の駆動は関門が無いので `us_per_trial` と同じ。
+//! - `full_initial`〜`full_periodic`・`gate_submitted`: 既定の求解の、一からの評価の回数の内訳と、関門へ出した回数。素の駆動では `-`。
+//! - `hash`: 素の駆動の `trace` の、値の列のハッシュ。それ以外では `-`。
 
 use std::fmt;
 use std::str::FromStr;
