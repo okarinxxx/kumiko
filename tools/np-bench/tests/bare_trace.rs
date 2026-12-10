@@ -1,7 +1,8 @@
 //! 素の駆動の値の列 (手・実行可能か・目的関数値・受理を畳んだハッシュ) が、試作 (Rust の safe の版) の記録と一致することを確かめる。
 //!
 //! 期待値は、試作の `out/trace.csv` の `rs-safe` の行 (種 1) である。書き換えるときは、
-//! 違いの理由を突き止めてからにする。時間がかかるので、Debug では小さな構成の 2 つだけを走らせる。
+//! 違いの理由を突き止めてからにする。時間がかかるので、Debug では一番速い構成の 1 つ (`small_270_36`) だけを走らせる
+//! (Debug の 1 試行は Release の約 15 倍かかる)。6 構成は Release の段で走らせる。
 #![forbid(unsafe_code)]
 
 use nested_partition::{NestedPartition, instance, model};
@@ -9,7 +10,8 @@ use np_bench::{Setting, bare, load_instance};
 
 struct Expected {
     name: &'static str,
-    small: bool,
+    /// Debug でも走らせるか。
+    in_debug: bool,
     stages: u64,
     trials: u64,
     feasible: u64,
@@ -24,7 +26,7 @@ const SEED: u64 = 1;
 const EXPECTED: [Expected; 6] = [
     Expected {
         name: "small_100_10",
-        small: true,
+        in_debug: false,
         stages: 30000,
         trials: 717124,
         feasible: 30000,
@@ -35,7 +37,7 @@ const EXPECTED: [Expected; 6] = [
     },
     Expected {
         name: "small_270_36",
-        small: true,
+        in_debug: true,
         stages: 30000,
         trials: 485449,
         feasible: 30000,
@@ -46,7 +48,7 @@ const EXPECTED: [Expected; 6] = [
     },
     Expected {
         name: "medium_100_10",
-        small: false,
+        in_debug: false,
         stages: 60000,
         trials: 608205,
         feasible: 60000,
@@ -57,7 +59,7 @@ const EXPECTED: [Expected; 6] = [
     },
     Expected {
         name: "medium_270_36",
-        small: false,
+        in_debug: false,
         stages: 60000,
         trials: 947609,
         feasible: 60000,
@@ -68,7 +70,7 @@ const EXPECTED: [Expected; 6] = [
     },
     Expected {
         name: "large_100_10",
-        small: false,
+        in_debug: false,
         stages: 120000,
         trials: 526745,
         feasible: 120000,
@@ -79,7 +81,7 @@ const EXPECTED: [Expected; 6] = [
     },
     Expected {
         name: "large_270_36",
-        small: false,
+        in_debug: false,
         stages: 120000,
         trials: 891729,
         feasible: 120000,
@@ -95,7 +97,7 @@ fn hex(text: &str) -> u64 {
 }
 
 fn check(expected: &Expected) {
-    if cfg!(debug_assertions) && !expected.small {
+    if cfg!(debug_assertions) && !expected.in_debug {
         eprintln!(
             "{}: Debug では走らせない (Release で走らせる)",
             expected.name

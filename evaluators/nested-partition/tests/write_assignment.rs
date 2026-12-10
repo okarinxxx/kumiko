@@ -18,6 +18,15 @@ const NAMES: [&str; 6] = [
     "large_270_36",
 ];
 
+/// 確かめる構成。割当の描画と比較が Debug では遅いので、Debug では小さい構成の 2 つだけにする。
+fn names() -> &'static [&'static str] {
+    if cfg!(debug_assertions) {
+        &NAMES[..2]
+    } else {
+        &NAMES
+    }
+}
+
 type Tables = [Vec<usize>; 4];
 
 fn start(name: &str) -> (Instance, Model, NestedPartition) {
@@ -104,7 +113,7 @@ fn assert_same_tables(
 
 #[test]
 fn the_initial_solution_is_written_to_all_four_partitions_and_evaluates() {
-    for name in NAMES {
+    for &name in names() {
         let (instance, model, mut evaluator) = start(name);
         assert_same_tables(
             name,
@@ -130,7 +139,7 @@ fn the_initial_solution_is_written_to_all_four_partitions_and_evaluates() {
 
 #[test]
 fn a_moved_state_and_a_rolled_back_state_are_both_written_for_every_kind_of_move() {
-    for name in NAMES {
+    for &name in names() {
         let (instance, model, mut evaluator) = start(name);
         let mut rng = Rng::new(7);
         let mut tables = initial_tables(&instance);
