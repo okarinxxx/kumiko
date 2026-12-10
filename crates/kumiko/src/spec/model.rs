@@ -127,6 +127,10 @@ impl Spec {
         }
     }
 
+    pub(crate) fn id(&self) -> SpecId {
+        self.declarations.id
+    }
+
     #[must_use]
     pub fn key_spaces(&self) -> &[KeySpaceDecl] {
         &self.declarations.key_spaces
