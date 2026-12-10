@@ -67,6 +67,7 @@ fn code(text: &str) -> String {
     format!("`{}`", cell(text))
 }
 
+/// 書き換えた所の位置。
 fn place(site: &Site) -> String {
     format!(
         "{}:{}:{}",
@@ -74,14 +75,13 @@ fn place(site: &Site) -> String {
     )
 }
 
+/// 囲む文の、書き換えた所の前後を切り出した、元と変異後。
 fn change(site: &Site) -> String {
-    let mutated = &site.mutation.mutated;
-    let shown: String = if mutated.chars().count() > 120 {
-        mutated.chars().take(120).chain(['…']).collect()
-    } else {
-        mutated.clone()
-    };
-    format!("{} → {}", code(&site.mutation.original), code(&shown))
+    format!(
+        "{} → {}",
+        code(&site.mutation.shown_from),
+        code(&site.mutation.shown_to)
+    )
 }
 
 fn percent(numerator: usize, denominator: usize) -> String {
@@ -511,5 +511,45 @@ mod tests {
             after.contains("- その変異が今は無い: src/a.rs / f / 1→0 / `let a = x * 1;` / 1 個目"),
             "{after}"
         );
+    }
+    /// 長い式の途中だけを書き換える変異の、報告の行。
+    fn long_expression_row(operator: &str) -> (String, usize) {
+        let filler = "alpha_value + beta_value + gamma_value + delta_value + epsilon_value";
+        let source = format!(
+            "pub fn f(a: i64) -> i64 {{\n    let total = {filler} + a * 2 + {filler} + zeta_value;\n    total\n}}\n"
+        );
+        let column = source
+            .lines()
+            .nth(1)
+            .and_then(|line| line.find("a * 2"))
+            .map(|byte| byte + "a ".len() + 1)
+            .unwrap();
+        let row = report(&source, &[])
+            .lines()
+            .find(|l| l.contains(&format!("`{operator}`")) && l.contains("src/a.rs"))
+            .unwrap()
+            .to_string();
+        (row, column)
+    }
+
+    #[test]
+    fn the_position_is_the_rewritten_operator_and_not_the_start_of_the_expression() {
+        let (row, column) = long_expression_row("*→/");
+        // 式 (`total` の右辺) の先頭は 17 桁目。`*` はずっと右にある。
+        assert!(row.contains(&format!("src/a.rs:2:{column}")), "{row}");
+    }
+
+    #[test]
+    fn a_long_expression_is_cut_around_the_rewritten_place_so_the_change_stays_visible() {
+        let (row, _) = long_expression_row("*→/");
+        let shown = row.split('|').nth(5).unwrap().trim();
+        let (from, to) = shown.split_once(" → ").unwrap();
+        assert!(from.starts_with("`…") && from.ends_with("…`"), "{shown}");
+        assert!(from.contains("a * 2") && to.contains("a / 2"), "{shown}");
+        assert!(
+            !from.contains("zeta_value") && !from.contains("let total"),
+            "{shown}"
+        );
+        assert!(shown.chars().count() < 200, "{shown}");
     }
 }

@@ -15,6 +15,12 @@ use syn::{
 
 const MAX_ORIGINAL_CHARS: usize = 80;
 const MAX_CONTEXT_CHARS: usize = 100;
+/// 表示で、書き換えた所の前後に残す字数。
+const WINDOW_CHARS: usize = 40;
+/// 表示で、書き換えた所そのものを切る字数。
+const MAX_PIECE_CHARS: usize = 60;
+/// 文脈の中で、ブロックの中身の代わりに置く字。
+const ELIDED_BLOCK: &str = "{…}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
@@ -34,7 +40,7 @@ pub struct Mutation {
     /// 書き換える式 (または文) の、ソース上のバイトの範囲。
     pub target: Range<usize>,
     pub edit: Edit,
-    /// 1 始まりの行と桁。
+    /// 書き換えた所 (`Edit::Replace` の範囲の先頭。文の削除なら文の先頭) の、1 始まりの行と桁。
     pub line: usize,
     pub column: usize,
     /// 空白を 1 つにまとめた元の式。長ければ切る。
@@ -46,6 +52,10 @@ pub struct Mutation {
     /// 囲む文の、空白を 1 つにまとめ、中括弧の中身を `{…}` に替えた形。長ければ切る。
     /// 分類の鍵の「元の式」になる。`1` や `i < n` のような短い式でも、鍵が別の変異へ移らないようにする。
     pub context: String,
+    /// 表示用。囲む文のうち、書き換えた所の前後だけを切り出した、元の形と変異した形。
+    /// 長い式でも、変えた所が切られて見えないことが無い。
+    pub shown_from: String,
+    pub shown_to: String,
     /// 同じ (関数, 演算子, 文脈つきの元の式) の中で何個目か。1 始まり。
     pub nth: usize,
 }
@@ -128,7 +138,9 @@ pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
     found.sort_by_key(|m| (m.target.start, std::cmp::Reverse(m.target.end)));
     let mut counts: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     for mutation in &mut found {
-        mutation.context = context_text(source, mutation, &blocks);
+        let elided = Elided::new(source, mutation, &blocks);
+        mutation.context = truncate(collapse(&elided.text), MAX_CONTEXT_CHARS);
+        (mutation.shown_from, mutation.shown_to) = elided.window(mutation);
         let count = counts
             .entry((
                 mutation.function.clone(),
@@ -142,25 +154,82 @@ pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
     Ok(found)
 }
 
-/// 囲む文のうち、中括弧のブロックを `{…}` に替えた文字列。ブロックの中は、中の文が別の文脈を持つので鍵に入れない。
+/// 囲む文のうち、中括弧のブロックを `{…}` に替えたもの。ブロックの中は、中の文が別の文脈を持つので入れない。
 /// 変異の対象を含むブロックだけは、替えずに残す。
-fn context_text(source: &str, mutation: &Mutation, blocks: &[Range<usize>]) -> String {
-    let context = &mutation.context_range;
-    let target = &mutation.target;
-    let mut text = String::new();
-    let mut at = context.start;
-    for block in blocks {
-        let inside = context.start <= block.start && block.end <= context.end && block != context;
-        let holds_target = block.start <= target.start && target.end <= block.end;
-        if !inside || holds_target || block.start < at {
-            continue;
+struct Elided {
+    text: String,
+    /// 囲む文の先頭。
+    start: usize,
+    /// `{…}` に替えた、元のソース上の範囲。
+    elisions: Vec<Range<usize>>,
+}
+
+impl Elided {
+    fn new(source: &str, mutation: &Mutation, blocks: &[Range<usize>]) -> Self {
+        let context = &mutation.context_range;
+        let target = &mutation.target;
+        let mut text = String::new();
+        let mut elisions: Vec<Range<usize>> = Vec::new();
+        let mut at = context.start;
+        for block in blocks {
+            let inside =
+                context.start <= block.start && block.end <= context.end && block != context;
+            let holds_target = block.start <= target.start && target.end <= block.end;
+            if !inside || holds_target || block.start < at {
+                continue;
+            }
+            text.push_str(&source[at..block.start]);
+            text.push_str(ELIDED_BLOCK);
+            elisions.push(block.clone());
+            at = block.end;
         }
-        text.push_str(&source[at..block.start]);
-        text.push_str("{…}");
-        at = block.end;
+        text.push_str(&source[at..context.end]);
+        Self {
+            text,
+            start: context.start,
+            elisions,
+        }
     }
-    text.push_str(&source[at..context.end]);
-    truncate(collapse(&text), MAX_CONTEXT_CHARS)
+
+    /// 元のソース上のバイトの位置を、`text` の中の位置にする。ブロックの外の位置だけを渡す。
+    fn offset(&self, at: usize) -> usize {
+        let before = self.elisions.iter().filter(|block| block.end <= at);
+        let (removed, added) = before.fold((0, 0), |(removed, added), block| {
+            (removed + block.len(), added + ELIDED_BLOCK.len())
+        });
+        (at - self.start + added - removed).min(self.text.len())
+    }
+
+    /// 書き換えた所の前後 `WINDOW_CHARS` 字を切り出した、元の形と変異した形。
+    fn window(&self, mutation: &Mutation) -> (String, String) {
+        let Edit::Replace { range, text } = &mutation.edit else {
+            return (mutation.original.clone(), "(削除)".to_string());
+        };
+        let (from, to) = (self.offset(range.start), self.offset(range.end));
+        let (from, to) = (from, to.max(from));
+        let before = &self.text[..from];
+        let after = &self.text[to..];
+        let head = before
+            .char_indices()
+            .rev()
+            .nth(WINDOW_CHARS - 1)
+            .map_or(0, |(i, _)| i);
+        let tail = after
+            .char_indices()
+            .nth(WINDOW_CHARS)
+            .map_or(after.len(), |(i, _)| i);
+        let left = if head > 0 { "…" } else { "" };
+        let right = if tail < after.len() { "…" } else { "" };
+        let shown = |piece: &str| {
+            collapse(&format!(
+                "{left}{}{piece}{}{right}",
+                &before[head..],
+                &after[..tail]
+            ))
+        };
+        let original = truncate(self.text[from..to].to_string(), MAX_PIECE_CHARS);
+        (shown(&original), shown(text))
+    }
 }
 
 struct Collector<'a> {
@@ -189,7 +258,11 @@ impl Collector<'_> {
     }
 
     fn add(&mut self, category: &'static str, label: String, target: Range<usize>, edit: Edit) {
-        let (line, column) = self.index.position(target.start);
+        let at = match &edit {
+            Edit::Replace { range, .. } => range.start,
+            Edit::Delete => target.start,
+        };
+        let (line, column) = self.index.position(at);
         let context_range = self.contexts.last().cloned().unwrap_or(target.clone());
         let mut mutation = Mutation {
             category,
@@ -203,6 +276,8 @@ impl Collector<'_> {
             mutated: String::new(),
             context_range,
             context: String::new(),
+            shown_from: String::new(),
+            shown_to: String::new(),
             nth: 0,
         };
         mutation.mutated = match mutation.edit {

@@ -58,7 +58,7 @@ fn removing_a_pruning_condition_only_slows_the_search_and_is_not_counted_as_dete
     assert_eq!(timeouts.len(), 3, "{out}");
     let prune = timeouts
         .iter()
-        .find(|row| row.contains("`sum > target` → `false`"))
+        .find(|row| row.contains("`if sum > target {…}` → `if false {…}`"))
         .unwrap_or_else(|| panic!("枝刈りを消す変異が時間切れに無い\n{out}"));
     // 分類が無いので、分類の欄は空で、率にも入らない。時間切れを検出に数えると 100.0% になる。
     assert!(prune.ends_with("|  |  |"), "{prune}");
@@ -132,8 +132,11 @@ fn a_timeout_classified_as_diverges_is_counted_and_as_equivalent_leaves_the_deno
             .trim()
             .to_string()
     };
-    assert_eq!(class_of("`memo[n] != 0` → `false`"), "equivalent");
-    assert_eq!(class_of("`1` → `0`"), "diverges");
+    assert_eq!(
+        class_of("`if memo[n] != 0 {…}` → `if false {…}`"),
+        "equivalent"
+    );
+    assert_eq!(class_of("`1→0`"), "diverges");
     // 検出 28 + 発散 1 = 29。分母は 31 から同値 1 を引いた 30。
     assert!(
         out.contains("同値を除く: 96.7% (29 / 30) (同値 1 個を分母から外す)"),

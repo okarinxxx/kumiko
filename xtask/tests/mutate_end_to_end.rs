@@ -103,10 +103,13 @@ fn detected_and_surviving_mutations_are_counted() {
         .collect();
     assert_eq!(survivors.len(), 3, "{out}");
     assert!(
-        survivors[0].contains("src/calc.rs:4:8") && survivors[0].contains("`larger`"),
+        survivors[0].contains("src/calc.rs:4:10") && survivors[0].contains("`larger`"),
         "{out}"
     );
-    assert!(survivors[0].contains("`b > best` → `b >= best`"), "{out}");
+    assert!(
+        survivors[0].contains("`if b > best {…}` → `if b >= best {…}`"),
+        "{out}"
+    );
     assert_eq!(run.report, out.split("\n(この報告").next().unwrap());
 }
 
@@ -118,7 +121,7 @@ fn mutations_that_do_not_compile_are_dropped_and_listed() {
         "{out}"
     );
     assert!(
-        out.contains("`String::from(a) + \"-\"` → `String::from(a) - \"-\"`"),
+        out.contains("`String::from(a) + \"-\" + b` → `String::from(a) - \"-\" + b`"),
         "{out}"
     );
     assert!(out.contains("| 算術 | 5 | 2 | 1 | 0 | 2 |"), "{out}");
@@ -275,7 +278,9 @@ fn list_prints_mutations_without_building() {
     let stdout = text(&output);
     assert!(output.status.success(), "{stdout}");
     assert!(
-        stdout.contains("src/calc.rs:4:8\tlarger\t比較\t>→>=\tb > best\tb >= best\t1"),
+        stdout.contains(
+            "src/calc.rs:4:10\tlarger\t比較\t>→>=\tb > best\tb >= best\t1\tif b > best {…}"
+        ),
         "{stdout}"
     );
     assert!(stdout.contains("合計 25 個"), "{stdout}");
