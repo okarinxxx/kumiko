@@ -1,4 +1,5 @@
 //! インスタンスを文に書く道具が、読む側の逆であることを確かめる。
+#![forbid(unsafe_code)]
 
 use nested_partition::instance::{self, data_path, read_file};
 use np_bench::instance_text::format_instance;

@@ -1,6 +1,7 @@
 //! 網羅のデータ (`evaluators/nested-partition/data/coverage/`) が、作り方 (`np_bench::coverage_data`) どおりであることを確かめる。
 //! 作り方を変えたのにデータを作り直していない (またはデータを手で直した) と、ここで落ちる。
 //! 作り直しは `cargo run -p np-bench -- coverage-data`。
+#![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
 
