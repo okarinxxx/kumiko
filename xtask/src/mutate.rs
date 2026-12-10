@@ -249,8 +249,28 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("{} を書けません: {e}", path.display()))
 }
 
+/// `path` がワークスペースの中にあるとき、根からの相対のパス。
+/// 書き方の違い (大文字小文字・`..`・短い名前) で見落とさないよう、実体のパスにして比べる。
+fn inside_workspace(root: &Path, path: &Path) -> Result<Option<String>, String> {
+    let real = |p: &Path| {
+        fs::canonicalize(p).map_err(|e| format!("{} の実体のパスを取れません: {e}", p.display()))
+    };
+    let root = real(root)?;
+    let path = real(path)?;
+    Ok(path
+        .strip_prefix(&root)
+        .ok()
+        .map(|rel| rel.to_string_lossy().replace('\\', "/")))
+}
+
 /// ワークスペースの写しを作る。`rewritten` のファイルは後で書き換えるので写さない。
-fn copy_workspace(root: &Path, ws: &Path, rewritten: &BTreeSet<String>) -> Result<(), String> {
+/// `out_rel` は出力先の、根からの相対のパス (出力先が根の外なら None)。写しに出力先の中身を入れない。
+fn copy_workspace(
+    root: &Path,
+    ws: &Path,
+    rewritten: &BTreeSet<String>,
+    out_rel: Option<&str>,
+) -> Result<(), String> {
     let output = Command::new("git")
         .args(["ls-files", "-co", "--exclude-standard", "-z"])
         .current_dir(root)
@@ -264,7 +284,11 @@ fn copy_workspace(root: &Path, ws: &Path, rewritten: &BTreeSet<String>) -> Resul
     }
     let mut keep: BTreeSet<String> = rewritten.clone();
     for rel in String::from_utf8_lossy(&output.stdout).split('\0') {
-        if rel.is_empty() || rel.starts_with("target/") || rewritten.contains(rel) {
+        let in_output = out_rel.is_some_and(|dir| {
+            rel.strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+        if rel.is_empty() || rel.starts_with("target/") || in_output || rewritten.contains(rel) {
             continue;
         }
         let source = root.join(rel);
@@ -524,7 +548,12 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         .map(|f| join_rel(&package_dir, f))
         .chain([layout.crate_root.clone()])
         .collect();
-    copy_workspace(&root, &ws, &rewritten)?;
+    fs::create_dir_all(&out_dir).map_err(|e| format!("{} を作れません: {e}", out_dir.display()))?;
+    let output = inside_workspace(&root, &out_dir)?;
+    if output.as_deref() == Some("") {
+        return Err("--out-dir にワークスペースの根そのものは指定できません".to_string());
+    }
+    copy_workspace(&root, &ws, &rewritten, output.as_deref())?;
 
     let sources = Sources {
         layout: &layout,

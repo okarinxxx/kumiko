@@ -5,6 +5,8 @@
 mod common;
 
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 use std::sync::OnceLock;
 
 use common::{fixture, out_dir, text, tool};
@@ -145,5 +147,52 @@ fn a_timeout_classified_as_diverges_is_counted_and_as_equivalent_leaves_the_deno
     assert!(
         out.contains("同値 1、終わらない 1、届かない 0、見逃し 0、未分類 1"),
         "{out}"
+    );
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            if path.file_name().unwrap() != "target" {
+                copy_tree(&path, &target);
+            }
+        } else {
+            fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_out_dir_inside_the_workspace_is_not_copied_into_the_copy() {
+    // 道具は `git ls-files` で写すファイルを決めるので、見本を入れ子の git の作業ツリーに写して使う。
+    let work = out_dir("inside");
+    let _ = fs::remove_dir_all(&work);
+    copy_tree(&fixture("failing"), &work);
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(git.status.success());
+    let out = work.join("out");
+    let manifest = work.join("Cargo.toml");
+    for _ in 0..2 {
+        // 対照が落ちて止まるが、写しを作るのはその前。2 回目は 1 回目の出力が作業ツリーにある。
+        tool(&[
+            "-p",
+            "failing",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "--out-dir",
+            out.to_str().unwrap(),
+        ]);
+    }
+    assert!(out.join("ws/src/lib.rs").exists(), "写しができていない");
+    assert!(
+        !out.join("ws/out").exists(),
+        "写しの中に出力先 (out/) が入っている"
     );
 }
