@@ -32,7 +32,6 @@ fn run(spec: &Spec) -> Result<kumiko::spec::Evaluation, EvalError> {
     evaluate(spec, &Assignment::new(spec))
 }
 
-/// 量 1 つだけの仕様を評価して、止まった誤りを返す。
 #[track_caller]
 fn failure_of(build: impl FnOnce(&mut SpecBuilder)) -> EvalError {
     let mut spec = builder();

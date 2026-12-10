@@ -2,7 +2,6 @@ use std::fmt;
 
 use crate::spec::{DeclRef, Name};
 
-/// 整数の桁あふれが起きた算術の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArithmeticOp {
     Add,
@@ -11,7 +10,6 @@ pub enum ArithmeticOp {
     Divide,
 }
 
-/// 評価の途中で、式が値を出せなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fault {
     /// 整数の演算が `i64` に収まらない (割り算は、最小値を -1 で割るとき)。
@@ -47,20 +45,25 @@ pub enum Fault {
 /// 評価の誤り。制約の違反は誤りではなく、[`Evaluation`](super::Evaluation) の結果に載る。
 #[derive(Debug, Clone, PartialEq)]
 pub enum EvalError {
-    /// 別の仕様で作った割当が渡された。
     ForeignAssignment,
-    /// 割当に、表の無い決定変数がある。
-    Unassigned { decision: Name },
+    Unassigned {
+        decision: Name,
+    },
     /// 量・制約・目的の項の評価で、`key` (定義域の何番目のキーか。スカラーは 0) のとき止まった。
     Computation {
         decl: DeclRef,
         key: usize,
         fault: Fault,
     },
-    /// 目的の項の `重み × 値` が有限でない。
-    NonFiniteObjectiveTerm { term: Name, weight: f64, value: f64 },
+    NonFiniteObjectiveTerm {
+        term: Name,
+        weight: f64,
+        value: f64,
+    },
     /// 目的の項を足した合計が有限でない。`term` まで足したときに溢れた。
-    NonFiniteObjective { term: Name },
+    NonFiniteObjective {
+        term: Name,
+    },
 }
 
 impl fmt::Display for ArithmeticOp {
@@ -131,18 +134,16 @@ impl fmt::Display for EvalError {
 
 impl std::error::Error for EvalError {}
 
-/// 割当の組み立ての誤り。どの決定変数かを名前で挙げる。
+/// どの決定変数かを名前で挙げる。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssignmentError {
-    /// 別の仕様の取っ手。別の仕様の取っ手は名前を引けないので、宣言の順の位置で挙げる。
+    /// 別の仕様の取っ手は名前を引けないので、宣言の順の位置で挙げる。
     ForeignHandle { position: usize },
-    /// 表の長さが、要素のキー空間の大きさと違う。
     SizeMismatch {
         decision: Name,
         expected: usize,
         actual: usize,
     },
-    /// 要素のブロックが、ブロックのキー空間の範囲外である。
     BlockOutOfRange {
         decision: Name,
         element: usize,
@@ -181,10 +182,8 @@ impl fmt::Display for AssignmentError {
 
 impl std::error::Error for AssignmentError {}
 
-/// 量の値を読み返せなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
-    /// 別の仕様の量の取っ手。
     ForeignQuantity,
     /// 結果の形が量の型と合わない (確定した仕様では起きない)。
     BrokenResult,

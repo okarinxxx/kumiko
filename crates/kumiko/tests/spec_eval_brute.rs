@@ -127,7 +127,7 @@ fn fixture() -> Fixture {
     }
 }
 
-/// 81 通りの全ての分割。`block_of[e]` は、要素 `e` のブロック。
+/// 81 通りの全ての分割。
 fn every_partition() -> impl Iterator<Item = [usize; ELEMENTS]> {
     (0..BLOCKS.pow(ELEMENTS as u32)).map(|code| {
         let mut digits = [0; ELEMENTS];
@@ -156,7 +156,6 @@ fn bits(values: &[f64]) -> Vec<u64> {
     values.iter().map(|v| v.to_bits()).collect()
 }
 
-/// 値が `want` に合う要素のうち、最初のもの。
 fn first_with<T: PartialEq + Copy>(
     members: &[usize],
     value: impl Fn(usize) -> Option<T>,

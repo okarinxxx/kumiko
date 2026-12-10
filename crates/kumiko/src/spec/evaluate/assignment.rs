@@ -1,9 +1,7 @@
 use super::error::AssignmentError;
 use crate::spec::{Key, Partition, Spec};
 
-/// 決定変数 (分割) の値。決定変数ごとに、要素からブロックへの表を持つ。
-///
-/// 評価する仕様から [`Assignment::new`] で作り、全ての決定変数に [`set`](Self::set) で表を設定して
+/// 決定変数ごとに、要素からブロックへの表を持つ。表の誤りは、その場で決定変数の名前を挙げて返る。
 /// [`evaluate`](super::evaluate) に渡す。表の誤りは、その場で決定変数の名前を挙げて返る。
 #[derive(Debug, Clone)]
 pub struct Assignment {
@@ -12,7 +10,6 @@ pub struct Assignment {
 }
 
 impl Assignment {
-    /// 表を 1 つも設定していない割当を作る。
     #[must_use]
     pub fn new(spec: &Spec) -> Self {
         Self {

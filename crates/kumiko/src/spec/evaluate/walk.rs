@@ -22,7 +22,6 @@ fn broken<T>(what: &'static str) -> Step<T> {
 pub(super) struct Walker<'a> {
     spec: &'a Spec,
     block_of: Vec<&'a [usize]>,
-    /// 決定変数ごと、ブロックごとの、属する要素の集合。
     blocks: Vec<Vec<Arc<[usize]>>>,
     quantities: Vec<Vec<Val>>,
     sums_by: HashMap<*const Node, Vec<Val>>,
@@ -52,7 +51,6 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// 式を定義域の全キーで評価する。止まったときは、そのキーの位置と理由を返す。
     pub(super) fn column(&mut self, node: &Node) -> Result<Vec<Val>, (usize, Fault)> {
         let size = self.size_of(node.domain).map_err(|fault| (0, fault))?;
         (0..size)
@@ -559,7 +557,6 @@ fn compare(comparison: Comparison, lhs: &Val, rhs: &Val) -> Step<bool> {
     })
 }
 
-/// 和の 0。型は節の値の型が決める。
 fn zero(value: ValueType) -> Step<Val> {
     match value {
         ValueType::Plain(PlainType {

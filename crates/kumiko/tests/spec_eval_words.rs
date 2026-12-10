@@ -1,5 +1,4 @@
 //! 語彙の語ごとに、小さい仕様を公開の口だけで宣言して評価し、手計算の値と照らす。
-//! 語彙に語が増えて、その語の事例が無いとき、`every_word_of_the_vocabulary_has_a_case` が語の名前を挙げて落ちる。
 
 use std::collections::BTreeSet;
 use std::fmt::Debug;
@@ -90,7 +89,7 @@ fn comparison_word(comparison: Comparison) -> Word {
     }
 }
 
-/// 節とその下の語彙を全て `words` に入れる。`match` に `_` の腕が無いので、語彙に語が増えるとコンパイルが落ちる。
+/// `match` に `_` の腕が無いので、語彙に語が増えるとコンパイルが落ちる。
 fn collect_words(node: &Node, words: &mut BTreeSet<Word>) {
     let word = match &node.op {
         Op::Literal(Atom::Int(_)) => Word::LiteralInt,
@@ -227,7 +226,6 @@ fn words_of(spec: &Spec) -> BTreeSet<Word> {
     words
 }
 
-/// 事例 1 つ。`claims` の語を、`spec` が使い、`check` が手計算の値と照らす。
 struct Case {
     spec: Spec,
     claims: &'static [Word],
@@ -412,7 +410,6 @@ mod cases {
                     bits(ev.get(&to_real).unwrap()),
                     bits(vec![3.0, -4.0, 0.0, 9_007_199_254_740_992.0])
                 );
-                // 0 の方向への切り捨て。
                 assert_eq!(ev.get(&to_int), Ok(vec![2, -2, 0, 0]));
                 // ceil(-0.5) は -0.0 で、ビットが違う。
                 assert_eq!(
@@ -506,7 +503,6 @@ mod cases {
         )
     }
 
-    /// 真偽の 3 値 (真・偽・値無し) の組 9 通りを、キー空間の 9 つのキーに並べる。
     pub fn kleene_logic() -> Case {
         struct Pair;
         let mut spec = SpecBuilder::new();

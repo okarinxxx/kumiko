@@ -1,8 +1,7 @@
 //! 確定した仕様と割当から、全構築で値を出す評価。
 //!
 //! 量は宣言の順に、定義域の全キーで計算する。制約の違反は誤りではなく、結果に載る。
-//! 評価の誤り (整数の桁あふれ・0 割り・有限でない実数・変換の範囲外) は、
-//! 宣言の種類と名前とキーを挙げて `Err` で返り、`panic` で止まらない。
+//! 評価の誤りは `Err` で返り、`panic` で止まらない。
 
 mod assignment;
 mod error;
@@ -28,7 +27,7 @@ use walk::Walker;
 ///
 /// - 別の仕様で作った割当なら [`EvalError::ForeignAssignment`]
 /// - 表の無い決定変数があれば [`EvalError::Unassigned`]
-/// - 評価が数値の検査に当たれば [`EvalError::Computation`] (どの宣言のどのキーかを持つ)
+/// - 評価が数値の検査に当たれば [`EvalError::Computation`]
 /// - 目的関数値が有限でなければ [`EvalError::NonFiniteObjectiveTerm`]・[`EvalError::NonFiniteObjective`]
 pub fn evaluate(spec: &Spec, assignment: &Assignment) -> Result<Evaluation, EvalError> {
     if assignment.spec().id() != spec.id() {

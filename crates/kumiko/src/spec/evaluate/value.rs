@@ -31,13 +31,11 @@ impl Val {
     }
 }
 
-/// 量の値を読み返せる型。`i64`・`f64`・`bool`・[`Key<K>`]・[`KeySet<K>`]、と、値無しのある型の `Option`。
 pub trait Readable: Value + Sized {
     #[doc(hidden)]
     fn read(value: &Val) -> Option<Self>;
 }
 
-/// 値無しにならない、集合でない型の読み方。
 pub trait ReadBase: Base {
     #[doc(hidden)]
     fn read_base(value: &Val) -> Option<Self>;
