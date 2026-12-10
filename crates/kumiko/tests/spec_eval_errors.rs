@@ -214,6 +214,32 @@ fn conversions_that_lose_the_value_are_errors() {
     );
 }
 
+/// `i64::MAX` は `2^63` に丸まるので、実数で正確に表せない。
+#[test]
+fn the_largest_integer_does_not_convert_to_a_real() {
+    let error = failure_of(|spec| {
+        let a = ok(spec.constant_table::<Cell, i64>(name!("甲"), vec![1, i64::MAX, 3, 4]));
+        ok(spec.define(name!("実数化"), a.to_real()));
+    });
+    assert_eq!(
+        error,
+        quantity_fault("実数化", 1, Fault::InexactToReal { value: i64::MAX })
+    );
+}
+
+/// `-2^63` は `i64::MIN` に正確に収まる。
+#[test]
+fn the_lowest_real_that_fits_converts_to_the_minimum_integer() {
+    let mut spec = builder();
+    let a = ok(spec.constant_table::<Cell, f64>(
+        name!("甲"),
+        vec![-9_223_372_036_854_775_808.0, -0.9, 1.0, 1.0],
+    ));
+    let int = ok(spec.define(name!("整数化"), a.to_int()));
+    let ev = ok(run(&ok(spec.finish())));
+    assert_eq!(ev.get(&int), Ok(vec![i64::MIN, 0, 1, 1]));
+}
+
 #[test]
 fn an_overflow_inside_an_aggregate_stops_the_quantity() {
     let mut spec = builder();

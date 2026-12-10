@@ -20,6 +20,9 @@ const INTS: [i64; ELEMENTS] = [3, 5, 3, 5];
 const OPTIONAL_INTS: [Option<i64>; ELEMENTS] = [Some(2), None, Some(2), Some(7)];
 /// 足す順で丸めが変わる実数。
 const REALS: [f64; ELEMENTS] = [1e16, 1.0, -1e16, 1.0];
+/// 値無しのある実数と、値無しのある群。
+const OPTIONAL_REALS: [Option<f64>; ELEMENTS] = [Some(1e16), None, Some(-1e16), Some(1.0)];
+const OPTIONAL_GROUP_OF: [Option<usize>; ELEMENTS] = [Some(2), Some(0), None, Some(2)];
 const FLAGS: [bool; ELEMENTS] = [true, false, true, true];
 const GROUP_OF: [usize; ELEMENTS] = [0, 1, 1, 0];
 const BLOCK_OF_CONSTANT: [usize; ELEMENTS] = [2, 0, 1, 0];
@@ -51,6 +54,8 @@ struct Fixture {
     union: Quantity<Key<Block>, KeySet<Cell>>,
     pairwise: Quantity<Key<Block>, f64>,
     sum_by: Quantity<Key<Block>, f64>,
+    sum_by_optional_values: Quantity<Key<Block>, f64>,
+    sum_by_optional_groups: Quantity<Key<Block>, f64>,
     reverse_map: Quantity<Key<Cell>, Key<Block>>,
     sum_all: Quantity<kumiko::spec::Scalar, f64>,
 }
@@ -70,6 +75,12 @@ fn fixture() -> Fixture {
         spec.constant_table::<Cell, Option<i64>>(name!("値無しのある整数"), OPTIONAL_INTS.to_vec())
     );
     let reals = ok(spec.constant_table::<Cell, f64>(name!("実数"), REALS.to_vec()));
+    let optional_reals = ok(spec
+        .constant_table::<Cell, Option<f64>>(name!("値無しのある実数"), OPTIONAL_REALS.to_vec()));
+    let optional_groups = ok(spec.constant_table::<Cell, Option<Key<Block>>>(
+        name!("値無しのある群"),
+        OPTIONAL_GROUP_OF.map(|g| g.map(Key::new)).to_vec(),
+    ));
     let flags = ok(spec.constant_table::<Cell, bool>(name!("真偽"), FLAGS.to_vec()));
     let groups =
         ok(spec
@@ -119,6 +130,14 @@ fn fixture() -> Fixture {
         union: ok(spec.define(name!("和集合"), select(&part, &reached).union())),
         pairwise: ok(spec.define(name!("対の和"), part.pairwise_sum(&costs))),
         sum_by: ok(spec.define(name!("群ごとの和"), reals.sum_by(&reverse_map))),
+        sum_by_optional_values: ok(spec.define(
+            name!("値無しの値の群ごとの和"),
+            optional_reals.sum_by(&reverse_map),
+        )),
+        sum_by_optional_groups: ok(spec.define(
+            name!("値無しの群の群ごとの和"),
+            reals.sum_by(&optional_groups),
+        )),
         sum_all: ok(spec.define(name!("全キーの和"), reals.sum_all_keys())),
         reached,
         reverse_map,
@@ -336,6 +355,36 @@ fn every_partition_matches_the_naive_computation() {
             bits(&ev.get(&f.sum_by).unwrap()),
             bits(&real_sums),
             "{ctx} の群ごとの和 (群は要素のブロック)"
+        );
+        // 値が値無しの行も、群が値無しの行も、飛ばして足す。
+        let sums_over = |rows: Vec<(usize, f64)>| -> Vec<f64> {
+            (0..BLOCKS)
+                .map(|g| {
+                    rows.iter()
+                        .filter(|&&(group, _)| group == g)
+                        .fold(0.0, |sum, &(_, v)| sum + v)
+                })
+                .collect()
+        };
+        let present_values = sums_over(
+            (0..ELEMENTS)
+                .filter_map(|e| OPTIONAL_REALS[e].map(|v| (block_of[e], v)))
+                .collect(),
+        );
+        assert_eq!(
+            bits(&ev.get(&f.sum_by_optional_values).unwrap()),
+            bits(&present_values),
+            "{ctx} の値無しの値を飛ばす群ごとの和"
+        );
+        let present_groups = sums_over(
+            (0..ELEMENTS)
+                .filter_map(|e| OPTIONAL_GROUP_OF[e].map(|g| (g, REALS[e])))
+                .collect(),
+        );
+        assert_eq!(
+            bits(&ev.get(&f.sum_by_optional_groups).unwrap()),
+            bits(&present_groups),
+            "{ctx} の値無しの群を飛ばす群ごとの和"
         );
         assert_eq!(
             ev.get(&f.sum_all).map(f64::to_bits),

@@ -115,3 +115,16 @@ fn a_spec_without_terms_has_objective_zero() {
     assert_eq!(ev.objective().to_bits(), 0.0f64.to_bits());
     assert!(ev.terms().is_empty());
 }
+
+/// 目的関数値は `0.0` から足す。重み付けした値が `-0.0` の項だけでも、`0.0 + -0.0` で `+0.0` になる。
+#[test]
+fn the_objective_starts_from_positive_zero() {
+    let mut spec = SpecBuilder::new();
+    ok(spec.key_space::<Cell>(name!("セル"), 1));
+    let zero = ok(spec.constant_table::<Cell, f64>(name!("ゼロ"), vec![0.0]));
+    ok(spec.objective_term(name!("項"), -1.0, zero.sum_all_keys()));
+    let ev = run(&ok(spec.finish()));
+
+    assert_eq!(ev.terms()[0].value.to_bits(), 0.0f64.to_bits());
+    assert_eq!(ev.objective().to_bits(), 0.0f64.to_bits());
+}

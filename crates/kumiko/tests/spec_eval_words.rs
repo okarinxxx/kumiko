@@ -1039,6 +1039,139 @@ mod cases {
             },
         )
     }
+
+    /// 和は `0.0` から足す。差が出るのは `-0.0` だけで、`0.0 + -0.0` は `+0.0`、最初の値から始めると `-0.0`。
+    pub fn real_sums_start_from_positive_zero() -> Case {
+        let mut spec = builder();
+        ok(spec.key_space::<Block>(name!("ブロック"), 3));
+        ok(spec.key_space::<Group>(name!("群"), 3));
+        let negative = ok(spec.constant_table::<Cell, f64>(name!("負のゼロ"), vec![-0.0; 4]));
+        let costs = ok(spec
+            .constant_matrix::<Cell, Cell, f64>(name!("負のゼロの相性"), vec![vec![-0.0; 4]; 4]));
+        let groups = ok(spec.constant_table::<Cell, Option<Key<Group>>>(
+            name!("群の表"),
+            vec![Some(group(1)), Some(group(1)), None, Some(group(0))],
+        ));
+        let part = ok(spec.partition::<Block, Cell>(name!("割当")));
+        let aggregate = ok(spec.define(name!("集約の和"), select(&negative, &part).sum()));
+        let pairwise = ok(spec.define(name!("対の和"), part.pairwise_sum(&costs)));
+        let by_group = ok(spec.define(name!("群ごとの和"), negative.sum_by(&groups)));
+        let total = ok(spec.define(name!("全キーの和"), negative.sum_all_keys()));
+        Case::new(
+            spec,
+            &[
+                Word::SelectColumn,
+                Word::AggregateSum,
+                Word::PairwiseSum,
+                Word::SumBy,
+                Word::SumKeys,
+            ],
+            move |spec| {
+                let mut assignment = Assignment::new(spec);
+                ok(assignment.set(&part, vec![block(0), block(0), block(1), block(1)]));
+                let ev = ok(evaluate(spec, &assignment));
+                let zeros = |len: usize| bits(vec![0.0; len]);
+                assert_eq!(bits(ev.get(&aggregate).unwrap()), zeros(3));
+                assert_eq!(bits(ev.get(&pairwise).unwrap()), zeros(3));
+                assert_eq!(bits(ev.get(&by_group).unwrap()), zeros(3));
+                assert_eq!(ev.get(&total).unwrap().to_bits(), 0.0f64.to_bits());
+            },
+        )
+    }
+
+    /// 実数の値の `max`・`min`・`arg_max`・`arg_min`。同値は小さいキー、値無しは飛ばす。
+    pub fn real_extrema_with_ties_and_missing_values() -> Case {
+        let mut spec = builder();
+        ok(spec.key_space::<Block>(name!("ブロック"), 3));
+        let values = ok(spec.constant_table::<Cell, Option<f64>>(
+            name!("値"),
+            vec![Some(2.5), None, Some(2.5), Some(-1.5)],
+        ));
+        let part = ok(spec.partition::<Block, Cell>(name!("割当")));
+        let max = ok(spec.define(name!("最大"), select(&values, &part).max()));
+        let min = ok(spec.define(name!("最小"), select(&values, &part).min()));
+        let arg_max = ok(spec.define(name!("最大の要素"), select(&values, &part).arg_max()));
+        let arg_min = ok(spec.define(name!("最小の要素"), select(&values, &part).arg_min()));
+        Case::new(
+            spec,
+            &[
+                Word::SelectColumn,
+                Word::AggregateMax,
+                Word::AggregateMin,
+                Word::AggregateArgMax,
+                Word::AggregateArgMin,
+            ],
+            move |spec| {
+                let evaluate_with = |blocks: [usize; 4]| {
+                    let mut assignment = Assignment::new(spec);
+                    ok(assignment.set(&part, blocks.map(block).to_vec()));
+                    ok(evaluate(spec, &assignment))
+                };
+                // {0, 1, 2, 3}: 値無しを飛ばして 2.5・2.5・-1.5。最大 2.5 の同値はキー 0 と 2。
+                let ev = evaluate_with([0, 0, 0, 0]);
+                assert_eq!(
+                    optional_bits(ev.get(&max).unwrap()),
+                    optional_bits(vec![Some(2.5), None, None])
+                );
+                assert_eq!(
+                    optional_bits(ev.get(&min).unwrap()),
+                    optional_bits(vec![Some(-1.5), None, None])
+                );
+                assert_eq!(ev.get(&arg_max), Ok(vec![Some(cell(0)), None, None]));
+                assert_eq!(ev.get(&arg_min), Ok(vec![Some(cell(3)), None, None]));
+                // {0, 1, 2}: 値無しを飛ばして 2.5・2.5。最小 2.5 の同値もキー 0 と 2。{3}: -1.5。
+                let ev = evaluate_with([0, 0, 0, 1]);
+                assert_eq!(
+                    optional_bits(ev.get(&min).unwrap()),
+                    optional_bits(vec![Some(2.5), Some(-1.5), None])
+                );
+                assert_eq!(
+                    ev.get(&arg_min),
+                    Ok(vec![Some(cell(0)), Some(cell(3)), None])
+                );
+                // {1}: 値無しだけなら、結果も値無し。
+                let ev = evaluate_with([1, 0, 1, 2]);
+                assert_eq!(
+                    optional_bits(ev.get(&max).unwrap()),
+                    optional_bits(vec![None, Some(2.5), Some(-1.5)])
+                );
+                assert_eq!(
+                    ev.get(&arg_max),
+                    Ok(vec![None, Some(cell(0)), Some(cell(3))])
+                );
+            },
+        )
+    }
+
+    /// `distinct` は値無しを入れない。
+    pub fn distinct_leaves_out_missing_values() -> Case {
+        let mut spec = builder();
+        ok(spec.key_space::<Block>(name!("ブロック"), 3));
+        ok(spec.key_space::<Group>(name!("群"), 3));
+        let to_group = ok(spec.constant_table::<Cell, Option<Key<Group>>>(
+            name!("群へ"),
+            vec![None, Some(group(1)), None, None],
+        ));
+        let part = ok(spec.partition::<Block, Cell>(name!("割当")));
+        let distinct = ok(spec.define(name!("重複を除く"), select(&to_group, &part).distinct()));
+        Case::new(
+            spec,
+            &[Word::SelectColumn, Word::AggregateDistinct],
+            move |spec| {
+                let mut assignment = Assignment::new(spec);
+                ok(assignment.set(&part, vec![block(0), block(0), block(1), block(1)]));
+                let ev = ok(evaluate(spec, &assignment));
+                assert_eq!(
+                    ev.get(&distinct),
+                    Ok(vec![
+                        [group(1)].into_iter().collect::<KeySet<Group>>(),
+                        KeySet::new(),
+                        KeySet::new(),
+                    ])
+                );
+            },
+        )
+    }
 }
 
 macro_rules! cases {
@@ -1075,6 +1208,9 @@ cases!(
     pairwise_costs_read_only_the_upper_triangle,
     sum_by_groups_and_sum_of_all_keys,
     first_match_with_every_test,
+    real_sums_start_from_positive_zero,
+    real_extrema_with_ties_and_missing_values,
+    distinct_leaves_out_missing_values,
 );
 
 #[test]
