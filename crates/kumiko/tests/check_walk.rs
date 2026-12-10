@@ -42,6 +42,7 @@ fn a_correct_evaluator_walks_every_trial_and_accepts_every_feasible_move() {
     let walked = walk(&model, Fault::None, SEED, TRIALS);
     let coverage = &walked.coverage;
     assert_eq!(coverage.states(), TRIALS);
+    assert_eq!(walked.matched_trials, TRIALS);
     assert_eq!(walked.commits + walked.rollbacks, TRIALS);
     assert_eq!(
         walked.full_evaluations,

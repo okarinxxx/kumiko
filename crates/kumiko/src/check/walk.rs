@@ -84,6 +84,7 @@ impl Walk {
             commits,
             rollbacks,
             full_evaluations,
+            matched_trials: check.matched_trials(),
             evaluations: check.evaluations(),
         })
     }
@@ -96,6 +97,8 @@ pub struct Walked {
     pub commits: u64,
     pub rollbacks: u64,
     pub full_evaluations: u64,
+    /// 全ての口が一致のまま、確定か取り消しで終えた試行の数 ([`Check::matched_trials`])。報告が出なければ、試行の数と同じになる。
+    pub matched_trials: u64,
     /// 仕様の全構築の回数 (初期解の 1 回と、1 試行に 1 回)。
     pub evaluations: u64,
 }
