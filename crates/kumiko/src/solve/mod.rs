@@ -12,7 +12,7 @@
 //! [`solve`] は確定した [`Spec`] しか受けないので、入力の検査は仕様の側で済んでいる。
 //! 出力されるのは、関門が仕様の全構築で確かめた解 ([`Verified`]) だけである。
 //! 主張つきの候補 ([`Gate::submit_claiming`]) は、主張が仕様と食い違えば持たない。
-//! 確かめられない候補 ([`Unverifiable`]) は、通ったと数えない。
+//! 確かめられない候補 ([`Rejection::Unverifiable`]) は、通ったと数えない。
 //!
 //! 求解は時間の予算 ([`Budget`]) を受けるが、基盤は止めない。関門が残りを答え ([`Gate::remaining`]・
 //! [`Gate::expired`])、[`Outcome`] が越えたかを言う ([`Outcome::over_budget`])。
@@ -37,8 +37,8 @@
 //!     candidate.set(&part, vec![Key::<Machine>::new(0), Key::new(1)]).expect("表");
 //!     gate.submit(candidate)
 //! });
-//! assert!(matches!(outcome.report, Verdict::NewBest { .. }));
-//! assert!(outcome.best.is_some());
+//! assert!(matches!(outcome.report(), Verdict::NewBest { .. }));
+//! assert!(outcome.best().is_some());
 //! # Ok(())
 //! # }
 //! ```
@@ -86,33 +86,90 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 pub use budget::Budget;
-pub use gate::{Gate, Mismatch, Tolerance, Unverifiable, Verdict, Verified};
+pub use gate::{Gate, Mismatch, Rejection, Tolerance, Verdict, Verified};
 pub use log::{BestUpdate, GateLog, Rejected};
 
 use crate::spec::Spec;
 
 /// 求解の結果。
+///
+/// 作れるのは [`solve`] だけで、欄は読む口からしか読めない。
+/// 別の求解や別の仕様の [`Verified`] を、この結果の最良解として持ち込むことも、書き換えることもできない。
+///
+#[doc = paired_doctest!(
+    ok: "let outcome = solve(&spec, Budget::unlimited(), |_gate| ());
+let _ = (outcome.best(), outcome.report(), outcome.gate(), outcome.elapsed(), outcome.budget());",
+    ng: "let _forged = Outcome {
+    best: None,
+    report: (),
+    gate: GateLog::default(),
+    elapsed: std::time::Duration::ZERO,
+    budget: Budget::unlimited(),
+};",
+)]
+///
+#[doc = paired_doctest!(
+    ok: "let mut outcome = solve(&spec, Budget::unlimited(), |_gate| ());
+let _ = outcome.best().is_none();",
+    ng: "let mut outcome = solve(&spec, Budget::unlimited(), |_gate| ());
+let other = solve(&spec, Budget::unlimited(), |gate| {
+    let _ = gate.submit(assignment.clone());
+});
+outcome.best = other.into_parts().0;",
+)]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct Outcome<R> {
-    /// 関門が持つ最良解。無ければ「解なし」。
-    pub best: Option<Verified>,
-    /// 求解が返した、求解の側の報告。
-    pub report: R,
-    /// 関門の記録。
-    pub gate: GateLog,
-    /// 求解にかかった時間。
-    pub elapsed: Duration,
-    pub budget: Budget,
+    best: Option<Verified>,
+    report: R,
+    gate: GateLog,
+    elapsed: Duration,
+    budget: Budget,
 }
 
 impl<R> Outcome<R> {
+    /// 関門が持つ最良解。通った候補が無ければ `None` (解なし)。
+    #[must_use]
+    pub fn best(&self) -> Option<&Verified> {
+        self.best.as_ref()
+    }
+
+    /// 求解が返した、求解の側の報告。
+    #[must_use]
+    pub fn report(&self) -> &R {
+        &self.report
+    }
+
+    /// 関門の記録。
+    #[must_use]
+    pub fn gate(&self) -> &GateLog {
+        &self.gate
+    }
+
+    /// 求解にかかった時間。
+    #[must_use]
+    pub fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
+    /// `solve` に渡した予算。基盤は予算で求解を止めないので、越えたかは [`Outcome::over_budget`] で見る。
+    #[must_use]
+    pub fn budget(&self) -> Budget {
+        self.budget
+    }
+
     /// 求解が予算を越えたか。上限が無ければ偽。
     #[must_use]
     pub fn over_budget(&self) -> bool {
         self.budget
             .limit()
             .is_some_and(|limit| self.elapsed > limit)
+    }
+
+    /// 最良解・求解の報告・関門の記録に分ける。
+    #[must_use]
+    pub fn into_parts(self) -> (Option<Verified>, R, GateLog) {
+        (self.best, self.report, self.gate)
     }
 }
 

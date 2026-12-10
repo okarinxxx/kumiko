@@ -4,7 +4,7 @@
 
 mod solve_model;
 
-use kumiko::solve::{Budget, Mismatch, Outcome, Tolerance, Unverifiable, Verdict, Verified, solve};
+use kumiko::solve::{Budget, Mismatch, Outcome, Rejection, Tolerance, Verdict, Verified, solve};
 use kumiko::spec::{Assignment, DeclKind, EvalError, Fault, Violation};
 use solve_model::{
     CAPACITY, CAPACITY_CONSTRAINT, DECISION, JOBS, MACHINES, Model, OPEN_WEIGHT, START,
@@ -43,9 +43,9 @@ fn enumerating_every_partition_finds_the_brute_force_optimum_and_the_result_read
             .count()
     });
     let total = MACHINES.pow(JOBS as u32);
-    assert_eq!(outcome.report, total);
+    assert_eq!(*outcome.report(), total);
 
-    let best = outcome.best.as_ref().expect("実行可能な解がある");
+    let best = outcome.best().expect("実行可能な解がある");
     assert_eq!(best.objective(), optimum);
     let home = home_of(&model, best);
     let evaluation = best.evaluation();
@@ -64,41 +64,44 @@ fn enumerating_every_partition_finds_the_brute_force_optimum_and_the_result_read
         optimum
     );
 
-    let log = &outcome.gate;
+    let log = outcome.gate();
     let feasible = all_machine_ofs()
         .filter(|&machine_of| loads(machine_of).iter().all(|&load| load <= CAPACITY))
         .count() as u64;
-    assert_eq!(log.submitted, total as u64);
-    assert_eq!(log.infeasible, total as u64 - feasible);
-    assert_eq!(log.new_best + log.not_better, feasible);
-    assert_eq!((log.mismatch, log.unverifiable), (0, 0));
-    assert!(log.best_updates.len() > 1);
+    assert_eq!(log.submitted(), total as u64);
+    assert_eq!(log.infeasible(), total as u64 - feasible);
+    assert_eq!(log.new_best() + log.not_better(), feasible);
+    assert_eq!((log.mismatch(), log.unverifiable()), (0, 0));
+    assert!(log.best_updates().len() > 1);
     assert!(
-        log.best_updates
+        log.best_updates()
             .windows(2)
             .all(|pair| pair[0].submission < pair[1].submission
                 && pair[0].objective > pair[1].objective
                 && pair[0].at <= pair[1].at)
     );
-    assert_eq!(log.best_updates.last().map(|u| u.objective), Some(optimum));
-    assert_eq!(log.best_updates.len() as u64, log.new_best);
+    assert_eq!(
+        log.best_updates().last().map(|u| u.objective),
+        Some(optimum)
+    );
+    assert_eq!(log.best_updates().len() as u64, log.new_best());
 }
 
 #[test]
 fn a_candidate_without_a_claim_that_violates_a_constraint_is_infeasible_and_never_the_best() {
     let model = model();
     let outcome = run(&model, |gate| gate.submit(assignment(&model, ALL_ON_FIRST)));
-    let Verdict::Infeasible { violations } = &outcome.report else {
-        panic!("判定が違います: {:?}", outcome.report);
+    let Verdict::Rejected(Rejection::Infeasible { violations }) = outcome.report() else {
+        panic!("判定が違います: {:?}", outcome.report());
     };
     assert_eq!(violations, &[violation(CAPACITY_CONSTRAINT, 0)]);
-    let text = outcome.report.to_string();
+    let text = outcome.report().to_string();
     assert!(
         text.contains(&format!("制約 \"{CAPACITY_CONSTRAINT}\" のキーの位置 0")),
         "{text}"
     );
-    assert!(outcome.best.is_none());
-    assert_eq!(outcome.gate.infeasible, 1);
+    assert!(outcome.best().is_none());
+    assert_eq!(outcome.gate().infeasible(), 1);
 }
 
 #[test]
@@ -119,19 +122,19 @@ fn a_claim_that_disagrees_with_the_spec_is_never_held_even_when_the_candidate_is
             infeasible_claimed_feasible,
         )
     });
-    let (too_low, too_high, held, infeasible) = &outcome.report;
+    let (too_low, too_high, held, infeasible) = &outcome.report();
 
     assert_eq!(
         too_low,
-        &Verdict::Mismatch(Mismatch::Objective {
+        &Verdict::Rejected(Rejection::Mismatch(Mismatch::Objective {
             claimed: optimum - 1.0,
             spec: optimum,
             tolerance: default
-        })
+        }))
     );
     assert!(matches!(
         too_high,
-        Verdict::Mismatch(Mismatch::Objective { claimed, spec, .. })
+        Verdict::Rejected(Rejection::Mismatch(Mismatch::Objective { claimed, spec, .. }))
             if (*claimed, *spec) == (optimum + 1.0, optimum)
     ));
     let text = too_low.to_string();
@@ -140,11 +143,11 @@ fn a_claim_that_disagrees_with_the_spec_is_never_held_even_when_the_candidate_is
         "{text}"
     );
 
-    let Verdict::Mismatch(Mismatch::Infeasible {
+    let Verdict::Rejected(Rejection::Mismatch(Mismatch::Infeasible {
         claimed,
         spec,
         violations,
-    }) = infeasible
+    })) = infeasible
     else {
         panic!("判定が違います: {infeasible:?}");
     };
@@ -159,8 +162,8 @@ fn a_claim_that_disagrees_with_the_spec_is_never_held_even_when_the_candidate_is
     assert!(text.contains(&format!("仕様の目的関数値 {spec}")), "{text}");
 
     assert!(!held, "食い違った主張の候補を、持っています");
-    assert!(outcome.best.is_none());
-    assert_eq!(outcome.gate.mismatch, 3);
+    assert!(outcome.best().is_none());
+    assert_eq!(outcome.gate().mismatch(), 3);
 }
 
 #[test]
@@ -175,11 +178,14 @@ fn a_mismatched_claim_leaves_the_best_the_gate_already_held() {
     });
     let start = spec_objective(&model, START);
     assert!(start > optimum);
-    assert_eq!(outcome.report.0, Verdict::NewBest { objective: start });
-    assert!(matches!(outcome.report.1, Verdict::Mismatch(_)));
-    let best = outcome.best.expect("先に通った候補が残る");
+    assert_eq!(outcome.report().0, Verdict::NewBest { objective: start });
+    assert!(matches!(
+        outcome.report().1,
+        Verdict::Rejected(Rejection::Mismatch(_))
+    ));
+    let best = outcome.best().expect("先に通った候補が残る");
     assert_eq!(best.objective(), start);
-    assert_eq!(home_of(&model, &best), START);
+    assert_eq!(home_of(&model, best), START);
 }
 
 #[test]
@@ -197,18 +203,21 @@ fn a_claim_that_is_not_finite_is_a_mismatch_never_a_match() {
             })
             .to_vec()
     });
-    for (feasible, infeasible) in &outcome.report {
+    for (feasible, infeasible) in outcome.report() {
         assert!(
-            matches!(feasible, Verdict::Mismatch(Mismatch::Objective { spec, .. }) if *spec == optimum),
+            matches!(feasible, Verdict::Rejected(Rejection::Mismatch(Mismatch::Objective { spec, .. })) if *spec == optimum),
             "{feasible:?}"
         );
         assert!(
-            matches!(infeasible, Verdict::Mismatch(Mismatch::Infeasible { .. })),
+            matches!(
+                infeasible,
+                Verdict::Rejected(Rejection::Mismatch(Mismatch::Infeasible { .. }))
+            ),
             "{infeasible:?}"
         );
     }
-    assert!(outcome.best.is_none());
-    assert_eq!(outcome.gate.mismatch, 6);
+    assert!(outcome.best().is_none());
+    assert_eq!(outcome.gate().mismatch(), 6);
 }
 
 #[test]
@@ -254,7 +263,7 @@ fn the_tolerance_decides_what_a_match_is_and_the_reported_value_is_the_spec_valu
         nan,
         inside_relative,
         inside_absolute,
-    ] = outcome.report;
+    ] = outcome.report();
     for (name, verdict) in [
         ("相対の許容差の外", wide),
         ("絶対の許容差の外", over),
@@ -263,17 +272,20 @@ fn the_tolerance_decides_what_a_match_is_and_the_reported_value_is_the_spec_valu
         ("幅が NaN", nan),
     ] {
         assert!(
-            matches!(verdict, Verdict::Mismatch(Mismatch::Objective { .. })),
+            matches!(
+                verdict,
+                Verdict::Rejected(Rejection::Mismatch(Mismatch::Objective { .. }))
+            ),
             "{name}: {verdict:?}"
         );
     }
-    assert_eq!(inside_relative, Verdict::NewBest { objective: optimum });
+    assert_eq!(*inside_relative, Verdict::NewBest { objective: optimum });
     assert_eq!(
-        inside_absolute,
+        *inside_absolute,
         Verdict::NotBetter { objective: optimum },
         "同じ値は、先に出した方を持つ"
     );
-    let best = outcome.best.expect("許容差の内の主張は通る");
+    let best = outcome.best().expect("許容差の内の主張は通る");
     assert_eq!(best.objective(), optimum, "出す値は仕様の値");
 }
 
@@ -289,12 +301,12 @@ fn an_equal_objective_keeps_the_candidate_submitted_first() {
             gate.submit(assignment(&model, relabeled)),
         )
     });
-    assert_eq!(outcome.report.0, Verdict::NewBest { objective: optimum });
-    assert_eq!(outcome.report.1, Verdict::NotBetter { objective: optimum });
+    assert_eq!(outcome.report().0, Verdict::NewBest { objective: optimum });
     assert_eq!(
-        home_of(&model, outcome.best.as_ref().expect("最良解")),
-        optimum_at
+        outcome.report().1,
+        Verdict::NotBetter { objective: optimum }
     );
+    assert_eq!(home_of(&model, outcome.best().expect("最良解")), optimum_at);
 }
 
 #[test]
@@ -311,21 +323,23 @@ fn candidates_that_cannot_be_checked_are_unverifiable_and_never_the_best() {
             gate.submit(assignment(&foreign, START)),
         )
     });
-    let (unassigned, claimed_unassigned, foreign_verdict) = &outcome.report;
+    let (unassigned, claimed_unassigned, foreign_verdict) = &outcome.report();
     for verdict in [unassigned, claimed_unassigned] {
-        let Verdict::Unverifiable(Unverifiable::Unassigned { decision }) = verdict else {
+        let Verdict::Rejected(Rejection::Unverifiable(EvalError::Unassigned { decision })) =
+            verdict
+        else {
             panic!("判定が違います: {verdict:?}");
         };
         assert_eq!(decision.as_str(), DECISION);
     }
     assert_eq!(
         foreign_verdict,
-        &Verdict::Unverifiable(Unverifiable::ForeignAssignment)
+        &Verdict::Rejected(Rejection::Unverifiable(EvalError::ForeignAssignment))
     );
-    assert!(outcome.best.is_none());
-    assert_eq!(outcome.gate.unverifiable, 3);
-    assert_eq!(outcome.gate.new_best + outcome.gate.not_better, 0);
-    let text = outcome.report.0.to_string();
+    assert!(outcome.best().is_none());
+    assert_eq!(outcome.gate().unverifiable(), 3);
+    assert_eq!(outcome.gate().new_best() + outcome.gate().not_better(), 0);
+    let text = outcome.report().0.to_string();
     assert!(
         text.contains("一致ではありません") && text.contains(DECISION),
         "{text}"
@@ -342,11 +356,9 @@ fn candidates_that_cannot_be_checked_are_unverifiable_and_never_the_best() {
             ),
         )
     });
-    for verdict in [&outcome.report.0, &outcome.report.1] {
-        let Verdict::Unverifiable(Unverifiable::SpecEvaluation(EvalError::Computation {
-            decl,
-            fault,
-            ..
+    for verdict in [&outcome.report().0, &outcome.report().1] {
+        let Verdict::Rejected(Rejection::Unverifiable(EvalError::Computation {
+            decl, fault, ..
         })) = verdict
         else {
             panic!("判定が違います: {verdict:?}");
@@ -354,21 +366,60 @@ fn candidates_that_cannot_be_checked_are_unverifiable_and_never_the_best() {
         assert_eq!(decl.kind, DeclKind::Quantity);
         assert_eq!(*fault, Fault::IntegerDivideByZero { lhs: JOBS as i64 });
     }
-    assert!(outcome.best.is_none());
+    assert!(outcome.best().is_none());
+    let text = outcome.report().0.to_string();
     assert!(
-        outcome.report.0.to_string().contains("一致ではありません"),
-        "{}",
-        outcome.report.0
+        text.contains("一致ではありません") && text.contains("整数を 0 で割っています"),
+        "{text}"
     );
+    assert!(
+        text.contains("直してください"),
+        "確かめられなかった理由には、どう直すかを添える: {text}"
+    );
+}
+
+#[test]
+fn only_a_new_best_and_a_not_better_candidate_count_as_passed() {
+    let model = model();
+    let (optimum_at, _) = brute_force_best(&model);
+    let outcome = run(&model, |gate| {
+        [
+            gate.submit(assignment(&model, optimum_at)),
+            gate.submit(assignment(&model, optimum_at)),
+            gate.submit(assignment(&model, ALL_ON_FIRST)),
+            gate.submit_claiming(
+                assignment(&model, optimum_at),
+                f64::NAN,
+                Tolerance::default(),
+            ),
+            gate.submit(Assignment::new(gate.spec())),
+        ]
+    });
+    let passed: Vec<bool> = outcome.report().iter().map(Verdict::passed).collect();
+    assert_eq!(passed, [true, true, false, false, false]);
+    let rejections: Vec<&Rejection> = outcome
+        .gate()
+        .rejected()
+        .iter()
+        .map(|rejected| &rejected.rejection)
+        .collect();
+    assert!(matches!(
+        rejections[..],
+        [
+            Rejection::Infeasible { .. },
+            Rejection::Mismatch(Mismatch::Objective { .. }),
+            Rejection::Unverifiable(EvalError::Unassigned { .. }),
+        ]
+    ));
 }
 
 #[test]
 fn a_solver_that_submits_nothing_ends_without_a_solution_and_says_so() {
     let model = model();
     let outcome = run(&model, |_gate| "何も出さなかった");
-    assert!(outcome.best.is_none());
-    assert_eq!(outcome.report, "何も出さなかった");
-    assert_eq!(outcome.gate.submitted, 0);
+    assert!(outcome.best().is_none());
+    assert_eq!(*outcome.report(), "何も出さなかった");
+    assert_eq!(outcome.gate().submitted(), 0);
     let text = outcome.to_string();
     assert!(text.contains("解なし"), "{text}");
     assert!(text.contains("候補を 0 件出しました"), "{text}");
@@ -389,19 +440,19 @@ fn the_gate_log_text_shows_counts_the_best_history_and_examples_of_rejected_cand
         let _ = gate.submit(assignment(&model, START));
         let _ = gate.submit(Assignment::new(gate.spec()));
     });
-    let log = &outcome.gate;
+    let log = outcome.gate();
     assert_eq!(
         (
-            log.submitted,
-            log.new_best,
-            log.not_better,
-            log.infeasible,
-            log.mismatch,
-            log.unverifiable
+            log.submitted(),
+            log.new_best(),
+            log.not_better(),
+            log.infeasible(),
+            log.mismatch(),
+            log.unverifiable()
         ),
         (6, 2, 1, 1, 1, 1)
     );
-    assert!(log.time <= outcome.elapsed);
+    assert!(log.time() <= outcome.elapsed());
     let text = log.to_string();
     let expect = |needle: String| assert!(text.contains(&needle), "{needle:?} が無い:\n{text}");
     expect("関門: 候補を 6 件出しました".to_owned());
@@ -412,11 +463,11 @@ fn the_gate_log_text_shows_counts_the_best_history_and_examples_of_rejected_cand
     expect("最良の更新 2 回".to_owned());
     expect(format!(
         "  3 回目 (開始から {:.6} 秒): {start}\n",
-        log.best_updates[0].at.as_secs_f64()
+        log.best_updates()[0].at.as_secs_f64()
     ));
     expect(format!(
         "  4 回目 (開始から {:.6} 秒): {optimum}\n",
-        log.best_updates[1].at.as_secs_f64()
+        log.best_updates()[1].at.as_secs_f64()
     ));
     expect("通らなかった候補 3 件 (最初の 3 件):".to_owned());
     expect(format!(
@@ -456,15 +507,15 @@ fn the_gate_log_text_keeps_both_ends_of_a_long_history_and_a_few_rejected_exampl
             let _ = gate.submit(assignment(&model, machine_of));
         }
     });
-    let log = &outcome.gate;
-    assert_eq!(log.best_updates.len(), distinct.len());
+    let log = outcome.gate();
+    assert_eq!(log.best_updates().len(), distinct.len());
     assert_eq!(
-        log.rejected.len(),
+        log.rejected().len(),
         8,
         "通らなかった候補は最初の数件だけ持つ"
     );
     assert_eq!(
-        log.rejected
+        log.rejected()
             .iter()
             .map(|r| r.submission)
             .collect::<Vec<_>>(),
@@ -484,7 +535,7 @@ fn the_gate_log_text_keeps_both_ends_of_a_long_history_and_a_few_rejected_exampl
         text.contains(&format!("  … ({} 回を省略)", distinct.len() - 20)),
         "{text}"
     );
-    let last = log.best_updates.last().expect("履歴");
+    let last = log.best_updates().last().expect("履歴");
     assert_eq!(last.objective, brute_force_optimum(&model));
     assert!(
         shown[19].ends_with(&format!(": {}", last.objective)),

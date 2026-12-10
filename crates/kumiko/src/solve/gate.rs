@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::budget::Budget;
 use super::log::GateLog;
-use crate::spec::{Assignment, EvalError, Evaluation, Name, Spec, Violation, evaluate};
+use crate::spec::{Assignment, EvalError, Evaluation, Spec, Violation, evaluate};
 
 /// 関門が仕様の全構築で確かめた解。割当と、その割当を仕様で評価した結果の組である。
 ///
@@ -19,7 +19,7 @@ use crate::spec::{Assignment, EvalError, Evaluation, Name, Spec, Violation, eval
     ok: "let outcome = solve(&spec, Budget::unlimited(), |gate| {
     let _ = gate.submit(assignment.clone());
 });
-let best: &Verified = outcome.best.as_ref().unwrap();
+let best: &Verified = outcome.best().unwrap();
 assert_eq!(best.objective(), 0.0);",
     ng: "let evaluation = evaluate(&spec, &assignment).unwrap();
 let forged = Verified { assignment, evaluation };",
@@ -105,15 +105,18 @@ pub enum Mismatch {
     },
 }
 
-/// 確かめられなかった理由。一致ではない。
+/// 候補が通らなかった理由。通らなかった候補は、最良になることも、通ったと数えられることもない。
 #[derive(Debug, Clone, PartialEq)]
-pub enum Unverifiable {
-    /// 表の無い決定変数がある。
-    Unassigned { decision: Name },
-    /// 別の仕様で作った割当である。
-    ForeignAssignment,
-    /// 仕様の評価が誤りを返した。
-    SpecEvaluation(EvalError),
+pub enum Rejection {
+    /// 主張なしの候補が、仕様で実行不能だった。
+    Infeasible {
+        /// 仕様が挙げた違反の全て (制約の宣言の順、キーの昇順)。1 つ以上ある。
+        violations: Vec<Violation>,
+    },
+    /// 主張が仕様と食い違った。
+    Mismatch(Mismatch),
+    /// 仕様の評価が誤りを返し、確かめられなかった。一致ではない。
+    Unverifiable(EvalError),
 }
 
 /// 候補 1 つへの、関門の判定。
@@ -121,19 +124,11 @@ pub enum Unverifiable {
 #[must_use]
 pub enum Verdict {
     /// 通って、最良を更新した。値は仕様の値である。
-    NewBest {
-        objective: f64,
-    },
+    NewBest { objective: f64 },
     /// 通ったが、持っている最良より良くない (同じ値なら、先に出した方を持つ)。
-    NotBetter {
-        objective: f64,
-    },
-    /// 主張なしの候補が、仕様で実行不能だった。
-    Infeasible {
-        violations: Vec<Violation>,
-    },
-    Mismatch(Mismatch),
-    Unverifiable(Unverifiable),
+    NotBetter { objective: f64 },
+    /// 通らなかった。
+    Rejected(Rejection),
 }
 
 impl Verdict {
@@ -151,13 +146,13 @@ impl Verdict {
 ///
 #[doc = paired_doctest!(
     ok: "let outcome = solve(&spec, Budget::unlimited(), |gate| gate.spec().decisions().len());
-assert_eq!(outcome.report, 1);",
+assert_eq!(*outcome.report(), 1);",
     ng: "let gate = Gate::new(&spec, Budget::unlimited(), std::time::Instant::now());",
 )]
 ///
 #[doc = paired_doctest!(
     ok: "let outcome = solve(&spec, Budget::unlimited(), |gate| gate.expired());
-assert!(!outcome.report);",
+assert!(!outcome.report());",
     ng: "let leaked = solve(&spec, Budget::unlimited(), |gate| gate);",
 )]
 #[derive(Debug)]
@@ -242,34 +237,28 @@ impl<'a> Gate<'a> {
     fn decide(&mut self, candidate: Assignment, claim: Option<(f64, Tolerance)>) -> Verdict {
         let evaluation = match evaluate(self.spec, &candidate) {
             Ok(evaluation) => evaluation,
-            Err(error) => {
-                return Verdict::Unverifiable(match error {
-                    EvalError::Unassigned { decision } => Unverifiable::Unassigned { decision },
-                    EvalError::ForeignAssignment => Unverifiable::ForeignAssignment,
-                    other => Unverifiable::SpecEvaluation(other),
-                });
-            }
+            Err(error) => return Verdict::Rejected(Rejection::Unverifiable(error)),
         };
         let objective = evaluation.objective();
         if !evaluation.is_feasible() {
             let violations = evaluation.violations().to_vec();
-            return match claim {
-                None => Verdict::Infeasible { violations },
-                Some((claimed, _)) => Verdict::Mismatch(Mismatch::Infeasible {
+            return Verdict::Rejected(match claim {
+                None => Rejection::Infeasible { violations },
+                Some((claimed, _)) => Rejection::Mismatch(Mismatch::Infeasible {
                     claimed,
                     spec: objective,
                     violations,
                 }),
-            };
+            });
         }
         if let Some((claimed, tolerance)) = claim
             && !tolerance.accepts(claimed, objective)
         {
-            return Verdict::Mismatch(Mismatch::Objective {
+            return Verdict::Rejected(Rejection::Mismatch(Mismatch::Objective {
                 claimed,
                 spec: objective,
                 tolerance,
-            });
+            }));
         }
         if self
             .best
@@ -333,17 +322,21 @@ impl fmt::Display for Mismatch {
     }
 }
 
-impl fmt::Display for Unverifiable {
+impl fmt::Display for Rejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unassigned { decision } => write!(
-                f,
-                "決定変数 \"{decision}\" に割当の表がありません。全ての決定変数に表を設定した割当を出してください。"
-            ),
-            Self::ForeignAssignment => f.write_str(
-                "別の仕様で作った割当です。Gate::spec() の仕様から作った割当を出してください。",
-            ),
-            Self::SpecEvaluation(error) => write!(f, "仕様の評価が誤りを返しました: {error}"),
+            Self::Infeasible { violations } => {
+                f.write_str("仕様で実行不能です (主張なし):")?;
+                write_violations(f, violations)
+            }
+            Self::Mismatch(mismatch) => write!(f, "主張が仕様と食い違いました。{mismatch}"),
+            Self::Unverifiable(error) => {
+                write!(f, "確かめられませんでした (一致ではありません)。{error}")?;
+                match error {
+                    EvalError::Unassigned { .. } | EvalError::ForeignAssignment => Ok(()),
+                    _ => f.write_str("仕様の式かデータを直してください。"),
+                }
+            }
         }
     }
 }
@@ -361,14 +354,7 @@ impl fmt::Display for Verdict {
                 f,
                 "通りましたが、持っている最良より良くありません (目的関数値 {objective})。"
             ),
-            Self::Infeasible { violations } => {
-                f.write_str("仕様で実行不能です (主張なし):")?;
-                write_violations(f, violations)
-            }
-            Self::Mismatch(mismatch) => write!(f, "主張が仕様と食い違いました。{mismatch}"),
-            Self::Unverifiable(cause) => {
-                write!(f, "確かめられませんでした (一致ではありません)。{cause}")
-            }
+            Self::Rejected(rejection) => rejection.fmt(f),
         }
     }
 }

@@ -66,13 +66,13 @@ fn a_greedy_construction_runs_through_the_same_solve_and_its_one_candidate_is_ch
         greedy(gate, &model)
     });
     // 重い順に 4, 3, 3, 2, 2, 2, 1 を置くと、負荷は 6・6・5 になる。
-    assert_eq!(outcome.report, [0, 1, 2, 1, 2, 0, 1]);
-    let best = outcome.best.as_ref().expect("貪欲な解は実行可能");
-    assert_eq!(home_of(&model, best), outcome.report);
-    assert_eq!(best.objective(), spec_objective(&model, outcome.report));
-    assert_eq!(loads(outcome.report), [6, 6, 5]);
+    assert_eq!(*outcome.report(), [0, 1, 2, 1, 2, 0, 1]);
+    let best = outcome.best().expect("貪欲な解は実行可能");
+    assert_eq!(home_of(&model, best), *outcome.report());
+    assert_eq!(best.objective(), spec_objective(&model, *outcome.report()));
+    assert_eq!(loads(*outcome.report()), [6, 6, 5]);
     assert_eq!(
-        (outcome.gate.submitted, outcome.gate.new_best),
+        (outcome.gate().submitted(), outcome.gate().new_best()),
         (1, 1),
         "決定的な構成は、候補を 1 つだけ出す"
     );
@@ -87,9 +87,9 @@ fn a_two_stage_solver_improves_the_construction_one_element_at_a_time_through_th
     let outcome = solve(&model.spec, Budget::unlimited(), |gate| {
         construct_then_improve(gate, &model)
     });
-    let (final_at, passes) = outcome.report;
-    let best = outcome.best.as_ref().expect("構成の解は実行可能");
-    let greedy_objective = constructed.best.as_ref().expect("貪欲な解").objective();
+    let (final_at, passes) = *outcome.report();
+    let best = outcome.best().expect("構成の解は実行可能");
+    let greedy_objective = constructed.best().expect("貪欲な解").objective();
 
     assert_eq!(home_of(&model, best), final_at);
     assert!(
@@ -114,7 +114,7 @@ fn a_two_stage_solver_improves_the_construction_one_element_at_a_time_through_th
     }
 
     // 履歴は構成の解から始まり、段が進むたびに悪くならない。
-    let updates = &outcome.gate.best_updates;
+    let updates = outcome.gate().best_updates();
     assert_eq!(updates[0].submission, 1);
     assert_eq!(updates[0].objective, greedy_objective);
     assert!(
@@ -131,9 +131,9 @@ fn the_solver_report_and_the_elapsed_time_come_back_with_the_result() {
         std::thread::sleep(Duration::from_millis(15));
         vec!["段 1", "段 2"]
     });
-    assert_eq!(outcome.report, ["段 1", "段 2"]);
-    assert!(outcome.elapsed >= Duration::from_millis(15));
-    assert_eq!(outcome.budget, Budget::unlimited());
+    assert_eq!(*outcome.report(), ["段 1", "段 2"]);
+    assert!(outcome.elapsed() >= Duration::from_millis(15));
+    assert_eq!(outcome.budget(), Budget::unlimited());
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn an_unlimited_budget_has_no_remainder_and_never_expires() {
         std::thread::sleep(Duration::from_millis(5));
         (gate.remaining(), gate.expired())
     });
-    assert_eq!(outcome.report, (None, false));
+    assert_eq!(*outcome.report(), (None, false));
     assert!(!outcome.over_budget());
     assert!(outcome.to_string().contains("時間の上限なし"));
 }
@@ -159,16 +159,16 @@ fn a_budget_that_ran_out_is_reported_and_does_not_stop_the_solver() {
         let verdict = gate.submit(assignment(&model, START));
         (after, verdict)
     });
-    let ((expired, remaining), ref verdict) = outcome.report;
+    let &((expired, remaining), ref verdict) = outcome.report();
     assert!(expired);
     assert_eq!(remaining, Some(Duration::ZERO));
     assert!(matches!(verdict, Verdict::NewBest { .. }), "{verdict:?}");
     assert_eq!(
-        home_of(&model, outcome.best.as_ref().expect("尽きた後の候補")),
+        home_of(&model, outcome.best().expect("尽きた後の候補")),
         START
     );
     assert!(outcome.over_budget());
-    assert_eq!(outcome.budget.limit(), Some(limit));
+    assert_eq!(outcome.budget().limit(), Some(limit));
     let text = outcome.to_string();
     assert!(text.contains("予算を越えました"), "{text}");
     assert!(text.contains("時間の上限 0.020000 秒"), "{text}");
@@ -181,7 +181,7 @@ fn a_budget_with_time_left_reports_the_remainder_and_is_not_over() {
     let outcome = solve(&model.spec, Budget::time(hour), |gate| {
         (gate.remaining(), gate.expired())
     });
-    let (remaining, expired) = outcome.report;
+    let (remaining, expired) = outcome.report();
     let remaining = remaining.expect("上限がある");
     assert!(remaining > hour - Duration::from_secs(60) && remaining <= hour);
     assert!(!expired);
@@ -191,5 +191,5 @@ fn a_budget_with_time_left_reports_the_remainder_and_is_not_over() {
     let none_left = solve(&model.spec, Budget::time(Duration::ZERO), |gate| {
         (gate.remaining(), gate.expired())
     });
-    assert_eq!(none_left.report, (Some(Duration::ZERO), true));
+    assert_eq!(*none_left.report(), (Some(Duration::ZERO), true));
 }
