@@ -378,8 +378,12 @@ fn every_move_has_a_line_with_its_decision_and_movable_elements() {
         "{lines:?}"
     );
     assert!(
+        lines.contains(&"slab_dissolve: 書く決定変数 usps_of_slabs (動かせる要素: 全ての USP)"),
+        "{lines:?}"
+    );
+    assert!(
         lines.contains(
-            &"slab_dissolve: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)"
+            &"slab_insert: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)"
         ),
         "{lines:?}"
     );

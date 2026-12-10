@@ -782,38 +782,23 @@ pub fn build(inst: &Instance) -> Result<Model, SpecError> {
     spec.declare_move(name!("vp_split"), [Writes::all(&products_of_vps)])?;
     spec.declare_move(name!("vp_dissolve"), [Writes::all(&products_of_vps)])?;
     spec.declare_move(name!("sp_insert"), [Writes::only(&vps_of_sps, &vp_live)])?;
-    spec.declare_move(name!("sp_swap"), [Writes::only(&vps_of_sps, &vp_live)])?;
-    spec.declare_move(name!("sp_merge"), [Writes::only(&vps_of_sps, &vp_live)])?;
-    spec.declare_move(name!("sp_split"), [Writes::only(&vps_of_sps, &vp_live)])?;
-    spec.declare_move(name!("sp_dissolve"), [Writes::only(&vps_of_sps, &vp_live)])?;
+    spec.declare_move(name!("sp_swap"), [Writes::all(&vps_of_sps)])?;
+    spec.declare_move(name!("sp_merge"), [Writes::all(&vps_of_sps)])?;
+    spec.declare_move(name!("sp_split"), [Writes::all(&vps_of_sps)])?;
+    spec.declare_move(name!("sp_dissolve"), [Writes::all(&vps_of_sps)])?;
     spec.declare_move(name!("usp_insert"), [Writes::only(&sps_of_usps, &sp_live)])?;
-    spec.declare_move(name!("usp_swap"), [Writes::only(&sps_of_usps, &sp_live)])?;
-    spec.declare_move(name!("usp_merge"), [Writes::only(&sps_of_usps, &sp_live)])?;
-    spec.declare_move(name!("usp_split"), [Writes::only(&sps_of_usps, &sp_live)])?;
-    spec.declare_move(
-        name!("usp_dissolve"),
-        [Writes::only(&sps_of_usps, &sp_live)],
-    )?;
+    spec.declare_move(name!("usp_swap"), [Writes::all(&sps_of_usps)])?;
+    spec.declare_move(name!("usp_merge"), [Writes::all(&sps_of_usps)])?;
+    spec.declare_move(name!("usp_split"), [Writes::all(&sps_of_usps)])?;
+    spec.declare_move(name!("usp_dissolve"), [Writes::all(&sps_of_usps)])?;
     spec.declare_move(
         name!("slab_insert"),
         [Writes::only(&usps_of_slabs, &usp_live)],
     )?;
-    spec.declare_move(
-        name!("slab_swap"),
-        [Writes::only(&usps_of_slabs, &usp_live)],
-    )?;
-    spec.declare_move(
-        name!("slab_merge"),
-        [Writes::only(&usps_of_slabs, &usp_live)],
-    )?;
-    spec.declare_move(
-        name!("slab_split"),
-        [Writes::only(&usps_of_slabs, &usp_live)],
-    )?;
-    spec.declare_move(
-        name!("slab_dissolve"),
-        [Writes::only(&usps_of_slabs, &usp_live)],
-    )?;
+    spec.declare_move(name!("slab_swap"), [Writes::all(&usps_of_slabs)])?;
+    spec.declare_move(name!("slab_merge"), [Writes::all(&usps_of_slabs)])?;
+    spec.declare_move(name!("slab_split"), [Writes::all(&usps_of_slabs)])?;
+    spec.declare_move(name!("slab_dissolve"), [Writes::all(&usps_of_slabs)])?;
     spec.declare_move(
         name!("nested_dissolve_slab"),
         [Writes::only(&sps_of_usps, &sp_live)],
