@@ -126,6 +126,30 @@ mod replay_expected_values {
     );
 }
 
+/// 評価の誤りは、握りつぶさず、どの宣言のどのキーで何が起きたかを挙げて報告する。
+#[test]
+fn an_evaluation_error_names_the_declaration_the_key_and_the_fault() {
+    let mut broken = instance::load("small_100_10").unwrap_or_else(|e| panic!("{e}"));
+    broken.aim_length = vec![0.0; broken.orders];
+    let model = model::build(&broken).unwrap_or_else(|e| panic!("仕様を確定できません: {e:?}"));
+    let expectation =
+        expect::load_path(&expected_path("small_100_10")).unwrap_or_else(|e| panic!("{e}"));
+    let report = replay::replay(&model, &expectation, Some(0));
+
+    assert!(!report.is_clean());
+    assert_eq!(report.agreements, 0);
+    let rendered = report.render(1);
+    assert!(
+        rendered.contains("small_100_10.expect.txt:3"),
+        "場所を挙げる: {rendered}"
+    );
+    assert!(
+        rendered.contains("vp_pieces_per_mm") && rendered.contains("0 で割って"),
+        "宣言と誤りの種類を挙げる: {rendered}"
+    );
+    assert_eq!(report.eval_errors.len(), 1, "{rendered}");
+}
+
 /// 全ての時点で、実行可能な試行と実行不能な試行 (拒否される手) が、どちらも 10 個以上ある。
 #[test]
 fn expectations_cover_both_feasible_and_infeasible_trials() {
