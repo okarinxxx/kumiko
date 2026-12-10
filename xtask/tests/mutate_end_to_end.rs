@@ -170,7 +170,9 @@ fn equivalent_classification_leaves_the_denominator_and_stale_entries_are_listed
         "{out}"
     );
     assert!(
-        out.contains("- 今は検出された: src/calc.rs / fine / >→>= / `total > limit` / 1 個目"),
+        out.contains(
+            "- 今は検出された: src/calc.rs / fine / >→>= / `if total > limit {…} else {…}` / 1 個目"
+        ),
         "{out}"
     );
     assert!(
@@ -182,7 +184,7 @@ fn equivalent_classification_leaves_the_denominator_and_stale_entries_are_listed
     assert!(
         template.starts_with(
             "[[survivor]]\nfile = \"src/calc.rs\"\nfunction = \"product_to\"\n\
-             operator = \"<=→>\"\noriginal = \"i <= n\"\nnth = 1\n"
+             operator = \"<=→>\"\noriginal = \"while i <= n {…}\"\nnth = 1\n"
         ),
         "{out}"
     );

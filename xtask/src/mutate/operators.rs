@@ -8,12 +8,13 @@ use quote::ToTokens;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, BinOp, Expr, ExprBinary, ExprIf, ExprLit, ExprMethodCall, ExprRepeat, ExprUnary,
-    GenericArgument, ImplItemFn, ItemFn, ItemImpl, ItemMod, ItemTrait, Lit, Meta, Pat, Stmt, Token,
-    TraitItemFn, Type, UnOp,
+    Arm, Attribute, BinOp, Block, Expr, ExprBinary, ExprIf, ExprLit, ExprMethodCall, ExprRepeat,
+    ExprUnary, GenericArgument, ImplItemFn, ItemFn, ItemImpl, ItemMod, ItemTrait, Lit, Meta, Pat,
+    Stmt, Token, TraitItemFn, Type, UnOp,
 };
 
 const MAX_ORIGINAL_CHARS: usize = 80;
+const MAX_CONTEXT_CHARS: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
@@ -36,11 +37,16 @@ pub struct Mutation {
     /// 1 始まりの行と桁。
     pub line: usize,
     pub column: usize,
-    /// 空白を 1 つにまとめた元の式。長ければ切る。分類の鍵になる。
+    /// 空白を 1 つにまとめた元の式。長ければ切る。
     pub original: String,
     /// 空白を 1 つにまとめた変異した式。
     pub mutated: String,
-    /// 同じ (関数, 演算子, 元の式) の中で何個目か。1 始まり。
+    /// 囲む文 (か `match` の腕) の、ソース上のバイトの範囲。
+    pub context_range: Range<usize>,
+    /// 囲む文の、空白を 1 つにまとめ、中括弧の中身を `{…}` に替えた形。長ければ切る。
+    /// 分類の鍵の「元の式」になる。`1` や `i < n` のような短い式でも、鍵が別の変異へ移らないようにする。
+    pub context: String,
+    /// 同じ (関数, 演算子, 文脈つきの元の式) の中で何個目か。1 始まり。
     pub nth: usize,
 }
 
@@ -110,19 +116,24 @@ pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
         source,
         index: LineIndex::new(source),
         scope: Vec::new(),
+        contexts: Vec::new(),
+        blocks: Vec::new(),
         found: Vec::new(),
     };
     collector.visit_file(&file);
     let mut found = collector.found;
+    let mut blocks = collector.blocks;
+    blocks.sort_by_key(|b| (b.start, std::cmp::Reverse(b.end)));
     // 同じ位置では、演算子が並べた順を残す。
     found.sort_by_key(|m| (m.target.start, std::cmp::Reverse(m.target.end)));
     let mut counts: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     for mutation in &mut found {
+        mutation.context = context_text(source, mutation, &blocks);
         let count = counts
             .entry((
                 mutation.function.clone(),
                 mutation.label.clone(),
-                mutation.original.clone(),
+                mutation.context.clone(),
             ))
             .or_default();
         *count += 1;
@@ -131,10 +142,35 @@ pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
     Ok(found)
 }
 
+/// 囲む文のうち、中括弧のブロックを `{…}` に替えた文字列。ブロックの中は、中の文が別の文脈を持つので鍵に入れない。
+/// 変異の対象を含むブロックだけは、替えずに残す。
+fn context_text(source: &str, mutation: &Mutation, blocks: &[Range<usize>]) -> String {
+    let context = &mutation.context_range;
+    let target = &mutation.target;
+    let mut text = String::new();
+    let mut at = context.start;
+    for block in blocks {
+        let inside = context.start <= block.start && block.end <= context.end && block != context;
+        let holds_target = block.start <= target.start && target.end <= block.end;
+        if !inside || holds_target || block.start < at {
+            continue;
+        }
+        text.push_str(&source[at..block.start]);
+        text.push_str("{…}");
+        at = block.end;
+    }
+    text.push_str(&source[at..context.end]);
+    truncate(collapse(&text), MAX_CONTEXT_CHARS)
+}
+
 struct Collector<'a> {
     source: &'a str,
     index: LineIndex<'a>,
     scope: Vec<String>,
+    /// いま見ている文 (か `match` の腕) の範囲の積み。いちばん内側が末尾。
+    contexts: Vec<Range<usize>>,
+    /// 見つけたブロックの範囲。
+    blocks: Vec<Range<usize>>,
     found: Vec<Mutation>,
 }
 
@@ -154,6 +190,7 @@ impl Collector<'_> {
 
     fn add(&mut self, category: &'static str, label: String, target: Range<usize>, edit: Edit) {
         let (line, column) = self.index.position(target.start);
+        let context_range = self.contexts.last().cloned().unwrap_or(target.clone());
         let mut mutation = Mutation {
             category,
             label,
@@ -164,6 +201,8 @@ impl Collector<'_> {
             column,
             original: truncate(collapse(&self.source[target]), MAX_ORIGINAL_CHARS),
             mutated: String::new(),
+            context_range,
+            context: String::new(),
             nth: 0,
         };
         mutation.mutated = match mutation.edit {
@@ -334,6 +373,13 @@ impl Collector<'_> {
         }
     }
 
+    fn push_context(&mut self, node: &impl ToTokens) -> bool {
+        let range = self.range(node);
+        let pushed = range.is_some();
+        self.contexts.extend(range);
+        pushed
+    }
+
     /// `#[cfg(..)]` の付いた項目は、条件が合わないとビルドに入らず、変異が必ず生き残る。名前に条件を添える。
     fn scoped(&mut self, name: String, attrs: &[Attribute], walk: impl FnOnce(&mut Self)) {
         let conditions: String = attrs
@@ -407,10 +453,29 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_stmt(&mut self, stmt: &'ast Stmt) {
+        let pushed = self.push_context(stmt);
         if let Stmt::Expr(expr, Some(semi)) = stmt {
             self.delete_statement(expr, semi);
         }
         visit::visit_stmt(self, stmt);
+        if pushed {
+            self.contexts.pop();
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast Arm) {
+        let pushed = self.push_context(arm);
+        visit::visit_arm(self, arm);
+        if pushed {
+            self.contexts.pop();
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast Block) {
+        if let Some(range) = self.range(block) {
+            self.blocks.push(range);
+        }
+        visit::visit_block(self, block);
     }
 
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {

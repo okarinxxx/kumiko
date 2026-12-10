@@ -188,12 +188,15 @@ fn list_line(site: &Site) -> String {
         &m.original,
         &m.mutated,
         &nth,
+        &m.context,
     ]
     .join("\t")
 }
 
 fn print_list(sites: &[Site]) {
-    println!("番号\t位置\t囲む関数\t演算子の種類\t演算子\t元の式\t変異した式\t何個目");
+    println!(
+        "番号\t位置\t囲む関数\t演算子の種類\t演算子\t元の式\t変異した式\t何個目\t鍵の元の式 (囲む文)"
+    );
     for site in sites {
         println!("{}", list_line(site));
     }

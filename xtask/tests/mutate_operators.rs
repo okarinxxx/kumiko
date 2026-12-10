@@ -43,7 +43,7 @@ fn list(source: &str) -> Vec<Row> {
         .skip(1)
         .filter_map(|line| {
             let cells: Vec<&str> = line.split('\t').collect();
-            let [_, _, function, category, _, original, mutated, nth] = cells[..] else {
+            let [_, _, function, category, _, original, mutated, nth, _] = cells[..] else {
                 return None;
             };
             Some(Row {

@@ -54,7 +54,7 @@ pub fn key_of(site: &Site) -> Key {
         file: site.file.clone(),
         function: site.mutation.function.clone(),
         operator: site.mutation.label.clone(),
-        original: site.mutation.original.clone(),
+        original: site.mutation.context.clone(),
         nth: site.mutation.nth,
     }
 }
@@ -400,5 +400,105 @@ pub fn render(input: &Input<'_>) -> Rendered {
     Rendered {
         text: out,
         rate_without_equivalent: rate,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::super::operators;
+    use super::*;
+
+    const BEFORE: &str = "pub fn f(x: i64) -> i64 {\n    let a = x * 1;\n    a + 1\n}\n";
+    /// BEFORE の前に 1 行足しただけ。元の文は変えていない。
+    const LINE_ADDED: &str =
+        "pub fn f(x: i64) -> i64 {\n    let z = x - 1;\n    let a = x * 1;\n    a + 1\n}\n";
+    /// BEFORE の前に 1 行足し、元の文も書き換えた。
+    const STATEMENT_EDITED: &str =
+        "pub fn f(x: i64) -> i64 {\n    let z = x - 1;\n    let a = z * 1;\n    a + 1\n}\n";
+
+    fn sites(source: &str) -> Vec<Site> {
+        operators::collect(source)
+            .unwrap()
+            .into_iter()
+            .zip(1..)
+            .map(|(mutation, id)| Site {
+                id,
+                file: "src/a.rs".to_string(),
+                mutation,
+            })
+            .collect()
+    }
+
+    /// 全ての変異が生き残ったとして、報告を作る。
+    fn report(source: &str, entries: &[Entry]) -> String {
+        let sites = sites(source);
+        let verdicts = sites.iter().map(|s| (s.id, Verdict::Survived)).collect();
+        let rerun = Rerun {
+            count: 0,
+            resolved: 0,
+            limit: Duration::ZERO,
+        };
+        render(&Input {
+            package: "p",
+            test_target: "checks",
+            files: &[("src/a.rs".to_string(), sites.len())],
+            sites: &sites,
+            verdicts: &verdicts,
+            entries,
+            classification: Some("c.toml"),
+            groups: &[],
+            control_secs: 0.0,
+            timeout_secs: 1.0,
+            rerun: &rerun,
+        })
+        .text
+    }
+
+    /// `let a = x * 1;` の `1` の変異に付けた `equivalent` の分類。
+    fn classification_of_the_literal_in_let_a() -> Vec<Entry> {
+        let site = sites(BEFORE)
+            .into_iter()
+            .find(|s| s.mutation.label == "1→0" && s.mutation.context == "let a = x * 1;")
+            .unwrap();
+        vec![Entry {
+            key: key_of(&site),
+            class: Class::Equivalent,
+            reason: "どちらでも同じ".to_string(),
+        }]
+    }
+
+    /// 生き残りの表の、行 `line` の `1→0` の行。
+    fn literal_row(report: &str, line: usize) -> String {
+        report
+            .lines()
+            .find(|l| l.contains(&format!("src/a.rs:{line}:")) && l.contains("`1→0`"))
+            .unwrap_or_else(|| panic!("{line} 行目の 1→0 が無い\n{report}"))
+            .to_string()
+    }
+
+    #[test]
+    fn a_classification_stays_on_its_statement_when_a_line_is_added_before_it() {
+        let entries = classification_of_the_literal_in_let_a();
+        assert!(literal_row(&report(BEFORE, &entries), 2).contains("| equivalent |"));
+        let after = report(LINE_ADDED, &entries);
+        // 足した `let z = x - 1;` の `1` は、同じ `1→0` でも別の変異。分類は付かない。
+        assert!(!literal_row(&after, 2).contains("equivalent"), "{after}");
+        assert!(literal_row(&after, 3).contains("| equivalent |"), "{after}");
+        assert!(!after.contains("## 古い分類"), "{after}");
+    }
+
+    #[test]
+    fn a_classification_is_listed_as_stale_when_its_statement_is_rewritten() {
+        let after = report(STATEMENT_EDITED, &classification_of_the_literal_in_let_a());
+        assert!(
+            !after.contains("| equivalent |"),
+            "どの変異にも付かない\n{after}"
+        );
+        assert!(
+            after.contains("- その変異が今は無い: src/a.rs / f / 1→0 / `let a = x * 1;` / 1 個目"),
+            "{after}"
+        );
     }
 }
