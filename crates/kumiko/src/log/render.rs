@@ -247,6 +247,25 @@ impl<'s> Renderer<'s> {
                 })
             }
             Op::FirstMatch(conditions) => self.first_match(node, conditions, at),
+            Op::OwnKey => {
+                self.note(Notation::OwnKey);
+                at.clone()
+            }
+            Op::MultisetClass(selection) => {
+                self.note(Notation::MultisetClass);
+                let space = rows_of(node);
+                let own = self.selected("多重集合", false, selection, at);
+                self.bound(space, |this, other| {
+                    let theirs =
+                        this.selected("多重集合", false, selection, &Rendered::atom(other));
+                    Rendered::atom(format!(
+                        "最小{{ {other} ∈ 全 {} : {} = {} }}",
+                        this.rows_name(space),
+                        theirs.text,
+                        own.text
+                    ))
+                })
+            }
         }
     }
 
@@ -393,7 +412,6 @@ impl<'s> Renderer<'s> {
     }
 
     fn aggregate(&mut self, op: AggregateOp, selection: &Selection, at: &Rendered) -> Rendered {
-        let keys = self.render(&selection.keys, at);
         let (notation, head, over_condition) = match op {
             AggregateOp::Sum => (Notation::Sum, "Σ", false),
             AggregateOp::Max => (Notation::MaxOver, "max", false),
@@ -408,6 +426,18 @@ impl<'s> Renderer<'s> {
             AggregateOp::Union => (Notation::Union, "⋃", false),
         };
         self.note(notation);
+        self.selected(head, over_condition, selection, at)
+    }
+
+    /// 選んだ値を `頭{ 値 : j ∈ 集合 }` と描く。`over_condition` なら `頭{ j ∈ 集合 : 条件 }`。
+    fn selected(
+        &mut self,
+        head: &str,
+        over_condition: bool,
+        selection: &Selection,
+        at: &Rendered,
+    ) -> Rendered {
+        let keys = self.render(&selection.keys, at);
         let element = self.element_space(&selection.values);
         self.bound(element, |this, variable| {
             let value = match &selection.values {

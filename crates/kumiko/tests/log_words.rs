@@ -7,7 +7,7 @@ use kumiko::log::{DescriptionError, Descriptions, model_log, solution_report};
 use kumiko::name;
 use kumiko::spec::{
     Assignment, Key, KeySet, Name, Scalar, Spec, SpecBuilder, SpecError, Where, Writes,
-    first_match, if_else, literal, select,
+    first_match, if_else, literal, own_key, select,
 };
 
 mod words;
@@ -160,6 +160,11 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
     )?;
     spec.define(name!("相性の和"), jobs_of.pairwise_sum(&cost))?;
     spec.define(name!("群ごとの負荷"), load.sum_by(&machine_of_job))?;
+    let load_class = spec.define(name!("負荷の型"), select(&load, &jobs_of).multiset_class())?;
+    spec.define(
+        name!("代表の負荷の和"),
+        if_else(load_class.eq(own_key()), &machine_load, 0).sum_all_keys(),
+    )?;
     let total = spec.define(name!("負荷の総和"), load.sum_all_keys())?;
     spec.define(
         name!("キーのリテラル"),
@@ -185,7 +190,7 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
 }
 
 /// 量の行。`spec_with_every_word` の宣言の順である。
-const EVERY_WORD_QUANTITIES: [&str; 39] = [
+const EVERY_WORD_QUANTITIES: [&str; 41] = [
     "作業数[機械]: 整数 = |割当[機械]|",
     "先頭の作業[機械]: 作業? = 先頭(割当[機械])",
     "先頭の負荷[機械]: 整数? = 負荷[先頭の作業[機械]]",
@@ -222,6 +227,8 @@ const EVERY_WORD_QUANTITIES: [&str; 39] = [
     "先頭の作業の速さ[作業]: 実数? = 速さ[作業の機械[作業]][先頭(混んだ機械の作業[作業の機械[作業]])]",
     "相性の和[機械]: 整数 = Σ{ 相性[作業][作業′] : 作業 < 作業′、作業, 作業′ ∈ 割当[機械] }",
     "群ごとの負荷[機械]: 整数 = Σ{ 負荷[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械 }",
+    "負荷の型[機械]: 機械 = 最小{ 機械′ ∈ 全 機械 : 多重集合{ 負荷[作業] : 作業 ∈ 割当[機械′] } = 多重集合{ 負荷[作業] : 作業 ∈ 割当[機械] } }",
+    "代表の負荷の和: 整数 = Σ{ (負荷の型[機械] = 機械 ならば 機械の負荷[機械]、他は 0) : 機械 ∈ 全 機械 }",
     "負荷の総和: 整数 = Σ{ 負荷[作業] : 作業 ∈ 全 作業 }",
     "キーのリテラル: 作業 = 作業#1",
     "当たる規則[機械]: 規則? = 最初{ 規則 ∈ 全 規則 : 自分[機械] = 規則の機械[規則]、機械#1 ≠ 規則の機械[規則]、作業数[機械] < 規則の上限[規則]、作業数[機械] ≤ 規則の上限[規則]、先頭の負荷[機械] > 規則の上限[規則]、先頭の負荷[機械] ≥ 規則の上限[規則]、自分[機械] ∈ 規則の機械の集合[規則] }",
@@ -844,6 +851,47 @@ fn a_sum_over_a_group_reads_only_the_rows_of_that_group_in_every_sentence() {
   式: Σ{ 重さ[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械#1 } ≤ 1.0
   判定: Σ{ 重さ[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械#1 } ≤ 1.0 は 偽 (左辺 7.0、右辺 1.0、左辺 − 右辺 = 6.0)
   読んだ値: 作業の機械[作業#2] = 機械#1、重さ[作業#2] = 3.0、作業の機械[作業#3] = 機械#1、重さ[作業#3] = 4.0
+";
+    assert!(report.contains(expected), "{report}");
+}
+
+#[test]
+fn a_multiset_class_reads_its_own_values_and_those_of_the_key_it_found() {
+    let mut spec = SpecBuilder::new();
+    spec.key_space::<Machine>(name!("機械"), 3).expect("宣言");
+    spec.key_space::<Job>(name!("作業"), 4).expect("宣言");
+    let color = spec
+        .constant_table::<Job, i64>(name!("色"), vec![1, 2, 2, 1])
+        .expect("正しい表");
+    let jobs_of = spec
+        .partition::<Machine, Job>(name!("割当"))
+        .expect("正しい決定変数");
+    spec.constraint(
+        name!("型が別々"),
+        select(&color, &jobs_of).multiset_class().eq(own_key()),
+    )
+    .expect("正しい制約");
+    let spec = spec.finish().expect("誤りの無い仕様");
+    let mut assignment = Assignment::new(&spec);
+    assignment
+        .set(
+            &jobs_of,
+            [0, 0, 1, 1].into_iter().map(Key::<Machine>::new).collect(),
+        )
+        .expect("正しい表");
+    let report = solution_report(&spec, &assignment).expect("評価できる");
+    assert!(
+        report.contains(
+            "
+型が別々: 違反 1 / 3
+"
+        ),
+        "{report}"
+    );
+    let expected = "型が別々[機械#1] が成り立たない
+  式: 最小{ 機械 ∈ 全 機械 : 多重集合{ 色[作業] : 作業 ∈ 割当[機械] } = 多重集合{ 色[作業] : 作業 ∈ 割当[機械#1] } } = 機械#1
+  判定: 最小{ 機械 ∈ 全 機械 : 多重集合{ 色[作業] : 作業 ∈ 割当[機械] } = 多重集合{ 色[作業] : 作業 ∈ 割当[機械#1] } } = 機械#1 は 偽 (左辺 機械#0、右辺 機械#1)
+  読んだ値: 割当[機械#1] = {作業#2, 作業#3}、色[作業#2] = 2、色[作業#3] = 1、割当[機械#0] = {作業#0, 作業#1}、色[作業#0] = 1、色[作業#1] = 2
 ";
     assert!(report.contains(expected), "{report}");
 }

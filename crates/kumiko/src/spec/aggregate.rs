@@ -273,6 +273,19 @@ impl<D: Domain, J: 'static, V: Value> Selection<D, J, V> {
     }
 }
 
+impl<G: 'static, J: 'static, V: Plain> Selection<Key<G>, J, V> {
+    /// 選んだ値の多重集合で決まる型の、代表のキー。
+    ///
+    /// キー g の値は、多重集合 `{値[j] : j ∈ 集合[g]}` が g のものと等しいキーのうち、最小のもの。
+    /// だから、2 つのキーの値が同じであることと、その 2 つの多重集合が等しいことは同じである。
+    ///
+    /// 値無しも 1 つの値に数える (他の集約と違って、飛ばさない)。実数は厳密に等しいものを同じ値と見る。
+    /// g 自身が合うので、値無しにはならない。空の集合どうしは等しい。
+    pub fn multiset_class(self) -> Expr<Key<G>, Key<G>> {
+        Expr::new(Op::MultisetClass(self.selection))
+    }
+}
+
 impl<D: Domain, J: 'static> Selection<D, J, bool> {
     /// 値が真の要素の数。値無しになりうる値は受けない (値無しの読み方を `value_or(false)` で書く)。
     #[doc = paired_doctest!(

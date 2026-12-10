@@ -5,11 +5,12 @@ use std::fmt::Debug;
 
 use kumiko::name;
 use kumiko::spec::vocabulary::{
-    AggregateOp, Atom, BinaryOp, Comparison, MatchTest, Node, Op, SelectedValues, UnaryOp,
+    AggregateOp, Atom, BinaryOp, Comparison, MatchTest, Node, Op, SelectedValues, Selection,
+    UnaryOp,
 };
 use kumiko::spec::{
     Assignment, Evaluation, Key, KeySet, Quantity, Scalar, Spec, SpecBuilder, Where, evaluate,
-    first_match, if_else, literal, select,
+    first_match, if_else, literal, own_key, select,
 };
 
 struct Cell;
@@ -76,6 +77,7 @@ words! {
     PairwiseSum, ReverseMap, SumBy, SumKeys, FirstMatch,
     WhereEqual, WhereNotEqual, WhereLess, WhereLessEqual, WhereGreater, WhereGreaterEqual,
     WhereMember,
+    OwnKey, MultisetClass,
 }
 
 fn comparison_word(comparison: Comparison) -> Word {
@@ -155,17 +157,7 @@ fn collect_words(node: &Node, words: &mut BTreeSet<Word>) {
             Word::MatrixLookup
         }
         Op::Aggregate(op, selection) => {
-            match &selection.values {
-                SelectedValues::Column(values) => {
-                    collect_words(values, words);
-                    words.insert(Word::SelectColumn);
-                }
-                SelectedValues::MatrixRow { matrix: _, row } => {
-                    collect_words(row, words);
-                    words.insert(Word::SelectMatrixRow);
-                }
-            }
-            collect_words(&selection.keys, words);
+            collect_selection(selection, words);
             match op {
                 AggregateOp::Sum => Word::AggregateSum,
                 AggregateOp::Max => Word::AggregateMax,
@@ -209,8 +201,27 @@ fn collect_words(node: &Node, words: &mut BTreeSet<Word>) {
             }
             Word::FirstMatch
         }
+        Op::OwnKey => Word::OwnKey,
+        Op::MultisetClass(selection) => {
+            collect_selection(selection, words);
+            Word::MultisetClass
+        }
     };
     words.insert(word);
+}
+
+fn collect_selection(selection: &Selection, words: &mut BTreeSet<Word>) {
+    match &selection.values {
+        SelectedValues::Column(values) => {
+            collect_words(values, words);
+            words.insert(Word::SelectColumn);
+        }
+        SelectedValues::MatrixRow { matrix: _, row } => {
+            collect_words(row, words);
+            words.insert(Word::SelectMatrixRow);
+        }
+    }
+    collect_words(&selection.keys, words);
 }
 
 fn words_of(spec: &Spec) -> BTreeSet<Word> {
@@ -1196,6 +1207,91 @@ mod cases {
             },
         )
     }
+    pub fn multiset_classes_and_own_keys() -> Case {
+        let mut spec = SpecBuilder::new();
+        ok(spec.key_space::<Cell>(name!("セル"), 9));
+        ok(spec.key_space::<Block>(name!("ブロック"), 8));
+        let color = ok(spec.constant_table::<Cell, Option<i64>>(
+            name!("色"),
+            vec![
+                Some(1),
+                Some(2),
+                Some(2),
+                Some(1),
+                Some(1),
+                None,
+                Some(1),
+                Some(1),
+                None,
+            ],
+        ));
+        let weight =
+            ok(spec.constant_table::<Block, i64>(name!("重み"), vec![1, 2, 4, 8, 16, 32, 64, 128]));
+        let part = ok(spec.partition::<Block, Cell>(name!("割当")));
+        let own = ok(spec.define(name!("自分"), own_key::<Block>()));
+        let class = ok(spec.define(name!("型の代表"), select(&color, &part).multiset_class()));
+        let once = ok(spec.define(
+            name!("型ごとに 1 回の和"),
+            if_else(class.eq(own_key()), &weight, 0).sum_all_keys(),
+        ));
+        Case::new(spec, &[Word::OwnKey, Word::MultisetClass], move |spec| {
+            // ブロックの色の多重集合は、順に {1,2}、{2,1}、{1}、{値無し}、{}、{1,1}、{}、{値無し}。
+            let mut assignment = Assignment::new(spec);
+            ok(assignment.set(
+                &part,
+                [0, 0, 1, 1, 2, 3, 5, 5, 7].into_iter().map(block).collect(),
+            ));
+            let ev = ok(evaluate(spec, &assignment));
+            assert_eq!(ev.get(&own), Ok((0..8).map(block).collect()));
+            // 並びの違う {2,1} は {1,2} と同じ。{1,1} は個数が違うので {1} と別。
+            // 値無しは 1 つの値で、{値無し} は {} とも {1} とも別。
+            assert_eq!(
+                ev.get(&class),
+                Ok([0, 0, 2, 3, 4, 5, 4, 3].into_iter().map(block).collect())
+            );
+            // 代表は 0・2・3・4・5 で、重みは 1 + 4 + 8 + 16 + 32。
+            assert_eq!(ev.get(&once), Ok(61));
+        })
+    }
+
+    pub fn sum_and_count_over_the_distinct_values() -> Case {
+        let mut spec = SpecBuilder::new();
+        ok(spec.key_space::<Cell>(name!("セル"), 5));
+        ok(spec.key_space::<Block>(name!("ブロック"), 3));
+        ok(spec.key_space::<Group>(name!("種類"), 3));
+        let kind_of = ok(spec.constant_table::<Cell, Option<Key<Group>>>(
+            name!("セルの種類"),
+            vec![
+                Some(group(0)),
+                Some(group(0)),
+                Some(group(2)),
+                None,
+                Some(group(2)),
+            ],
+        ));
+        let cost = ok(spec.constant_table::<Group, i64>(name!("種類の費用"), vec![100, 10, 1]));
+        let part = ok(spec.partition::<Block, Cell>(name!("割当")));
+        let kinds = ok(spec.define(name!("種類の集合"), select(&kind_of, &part).distinct()));
+        let total = ok(spec.define(name!("種類の費用の和"), select(&cost, &kinds).sum()));
+        let count = ok(spec.define(name!("種類の数"), kinds.size()));
+        Case::new(
+            spec,
+            &[
+                Word::SelectColumn,
+                Word::AggregateDistinct,
+                Word::AggregateSum,
+                Word::Size,
+            ],
+            move |spec| {
+                let mut assignment = Assignment::new(spec);
+                ok(assignment.set(&part, [0, 0, 0, 1, 1].into_iter().map(block).collect()));
+                let ev = ok(evaluate(spec, &assignment));
+                // ブロック 0 の種類は {0, 2}。種類 0 は 2 つのセルにあるが、費用は 1 回だけ足す。
+                assert_eq!(ev.get(&total), Ok(vec![101, 1, 0]));
+                assert_eq!(ev.get(&count), Ok(vec![2, 1, 0]));
+            },
+        )
+    }
 }
 
 macro_rules! cases {
@@ -1236,7 +1332,47 @@ cases!(
     real_sums_start_from_positive_zero,
     real_extrema_with_ties_and_missing_values,
     distinct_leaves_out_missing_values,
+    multiset_classes_and_own_keys,
+    sum_and_count_over_the_distinct_values,
 );
+
+/// 5 つのセルを 3 つのブロックへ割り当てる 243 通りの全てで、型の代表を、
+/// 並べ替えた値の列を比べる別の書き方と照らす。
+#[test]
+fn the_multiset_class_agrees_with_sorting_for_every_assignment() {
+    let colors = [Some(1), Some(1), Some(2), None, Some(2)];
+    let mut spec = SpecBuilder::new();
+    ok(spec.key_space::<Cell>(name!("セル"), 5));
+    ok(spec.key_space::<Block>(name!("ブロック"), 3));
+    let color = ok(spec.constant_table::<Cell, Option<i64>>(name!("色"), colors.to_vec()));
+    let part = ok(spec.partition::<Block, Cell>(name!("割当")));
+    let class = ok(spec.define(name!("型の代表"), select(&color, &part).multiset_class()));
+    let spec = ok(spec.finish());
+
+    for code in 0..3_usize.pow(5) {
+        let block_of: Vec<usize> = (0..5).map(|cell| code / 3_usize.pow(cell) % 3).collect();
+        let sorted: Vec<Vec<Option<i64>>> = (0..3)
+            .map(|block| {
+                let mut values: Vec<Option<i64>> = (0..5)
+                    .filter(|&cell| block_of[cell] == block)
+                    .map(|cell| colors[cell])
+                    .collect();
+                values.sort_unstable();
+                values
+            })
+            .collect();
+        let expected: Vec<Key<Block>> = (0..3)
+            .map(|own| {
+                let first = (0..3).find(|&other| sorted[other] == sorted[own]);
+                block(first.expect("自分が合う"))
+            })
+            .collect();
+        let mut assignment = Assignment::new(&spec);
+        ok(assignment.set(&part, block_of.iter().map(|&b| block(b)).collect()));
+        let ev = ok(evaluate(&spec, &assignment));
+        assert_eq!(ev.get(&class), Ok(expected), "割当 {block_of:?}");
+    }
+}
 
 #[test]
 fn every_case_uses_the_words_it_claims() {
