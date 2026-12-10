@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod periodic;
 mod unsafe_check;
 mod workspace;
 
@@ -137,9 +138,11 @@ fn main() -> ExitCode {
         ["unsafe-check", "--manifest-path", manifest] => {
             run_unsafe_check(Some(Path::new(manifest)))
         }
+        ["periodic", ref rest @ ..] => periodic::run(rest),
         _ => {
             eprintln!("使い方: cargo xtask verify");
             eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
+            eprintln!("        cargo xtask periodic [coverage|mutants|proofs|miri]");
             return ExitCode::from(2);
         }
     };

@@ -1,0 +1,20 @@
+{
+  "uncovered_functions": {
+    "crates/kumiko/src/spec/aggregate.rs": 4,
+    "crates/kumiko/src/spec/builder.rs": 1,
+    "crates/kumiko/src/spec/evaluate/error.rs": 2,
+    "crates/kumiko/src/spec/evaluate/walk.rs": 2,
+    "crates/kumiko/src/spec/expr.rs": 1,
+    "crates/kumiko/src/spec/key.rs": 2,
+    "crates/kumiko/src/spec/name.rs": 3
+  },
+  "missed_mutants": {
+    "crates/kumiko/src/spec/aggregate.rs": 2,
+    "crates/kumiko/src/spec/error.rs": 7,
+    "crates/kumiko/src/spec/evaluate/error.rs": 2,
+    "crates/kumiko/src/spec/evaluate/walk.rs": 1,
+    "crates/kumiko/src/spec/expr.rs": 1,
+    "crates/kumiko/src/spec/key.rs": 2,
+    "crates/kumiko/src/spec/name.rs": 14
+  }
+}
