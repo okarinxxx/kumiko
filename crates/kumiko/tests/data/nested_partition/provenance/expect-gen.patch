@@ -1,0 +1,175 @@
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' rs.orig/Cargo.toml rs/Cargo.toml
+--- rs.orig/Cargo.toml	2026-12-10 22:03:02.176715300 +0900
++++ rs/Cargo.toml	2026-12-10 22:03:02.294977100 +0900
+@@ -1,5 +1,5 @@
+ [workspace]
+-members = ["evalcore", "cmp_rs"]
++members = ["evalcore", "cmp_rs", "expect"]
+ resolver = "2"
+ 
+ # Release 相当。既定の release (opt-level 3・overflow-checks 無し・panic = unwind・LTO 無し) に、codegen-units = 1 だけを足す。
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' rs.orig/evalcore/src/hand.rs rs/evalcore/src/hand.rs
+--- rs.orig/evalcore/src/hand.rs	2026-12-10 22:03:02.180804900 +0900
++++ rs/evalcore/src/hand.rs	2026-12-10 22:03:02.203641100 +0900
+@@ -1181,3 +1181,10 @@
+     out.pieces = pieces;
+     true
+ }
++
++impl HandEvaluator {
++    /// 期待値の書き出し用。段ごとの「要素 → ブロック」の表。
++    pub fn parents(&self) -> &[Vec<u32>; 4] {
++        &self.parent
++    }
++}
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' rs.orig/evalcore/src/lib.rs rs/evalcore/src/lib.rs
+--- rs.orig/evalcore/src/lib.rs	2026-12-10 22:03:02.181808300 +0900
++++ rs/evalcore/src/lib.rs	2026-12-10 22:03:02.222671600 +0900
+@@ -235,3 +235,103 @@
+     r.prof = [t_draw.as_secs_f64(), t_try.as_secs_f64(), t_resolve.as_secs_f64()];
+     r
+ }
++
++/// 期待値の書き出しの窓。`at_gen` 世代目の頭で解を書き出し、そこからの試行を書き出す。
++pub struct Window {
++    pub at_gen: usize,
++    /// 書き出す実行可能な試行の数 (受理した試行は、状態を揃えるために上限を越えても書く)
++    pub feasible: usize,
++    /// 書き出す実行不能な試行の数
++    pub infeasible: usize,
++}
++
++fn dump_state(a: &mut HandEvaluator, trials: usize, out: &mut String) {
++    use std::fmt::Write;
++    let mut full = 0.0;
++    assert!(a.full_evaluate(&mut full), "受理した状態が実行不能です");
++    writeln!(out, "checkpoint {trials}").unwrap();
++    for (tag, level) in ["vp_of_product", "sp_of_vp", "usp_of_sp", "slab_of_usp"].iter().zip(a.parents()) {
++        write!(out, "{tag}").unwrap();
++        for b in level {
++            write!(out, " {b}").unwrap();
++        }
++        out.push('\n');
++    }
++    writeln!(out, "value 1 {:016x}", full.to_bits()).unwrap();
++}
++
++/// 形 A の駆動 (`run`) と同じ乱数の列・同じ受理で進めながら、窓ごとに解と試行を書き出す。
++/// 目的関数値は、試行を当てた状態の一からの評価 (`full_evaluate`) のビット列である。差分の値は書かない。
++pub fn expect_dump(inst: &Instance, s: &SaSetting, windows: &[Window], out: &mut String) {
++    use std::fmt::Write;
++    let mut a = HandEvaluator::new(inst);
++    let mut rng = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1));
++    let mut gen = MoveGen::new(inst, Mirror::new(inst));
++    let mut trial: Vec<Transfer> = Vec::new();
++    let mut cur = 0.0;
++    assert!(a.full_evaluate(&mut cur), "初期解が実行不能です");
++    let ratio = (s.t1 / s.t0).ln();
++    let mut trials = 0usize;
++    let mut next = 0usize;
++    // 開いている窓の残り (実行可能・実行不能)
++    let mut open: Option<(usize, usize)> = None;
++    for g in 0..s.max_gen {
++        if next < windows.len() && windows[next].at_gen == g {
++            dump_state(&mut a, trials, out);
++            open = Some((windows[next].feasible, windows[next].infeasible));
++            next += 1;
++        }
++        let temp = inst.unit * s.t0 * (ratio * g as f64 / s.max_gen as f64).exp();
++        for _ in 0..10000 {
++            gen.draw(&mut rng, &mut trial);
++            trials += 1;
++            let mut obj = 0.0;
++            let ok = a.try_move(&trial, &mut obj);
++            let mut accept = false;
++            if ok {
++                let delta = obj - cur;
++                let u = rng.unit();
++                accept = delta <= 0.0 || u < (-delta / temp).exp();
++            }
++            if let Some((f, i)) = open {
++                let left = if ok { f } else { i };
++                if left > 0 || accept {
++                    let mut full = 0.0;
++                    let okf = a.full_evaluate(&mut full);
++                    assert_eq!(ok, okf, "差分の評価と一からの評価で、実行可能かどうかが違います");
++                    write!(out, "trial {}", ok as u32).unwrap();
++                    if ok {
++                        write!(out, " {:016x}", full.to_bits()).unwrap();
++                    } else {
++                        out.push_str(" -");
++                    }
++                    write!(out, " {} {}", accept as u32, trial.len()).unwrap();
++                    for t in &trial {
++                        write!(out, " {} {} {}", t.level, t.element, t.to_block).unwrap();
++                    }
++                    out.push('\n');
++                    let (f, i) = if ok { (f.saturating_sub(1), i) } else { (f, i - 1) };
++                    open = if f == 0 && i == 0 { None } else { Some((f, i)) };
++                }
++            }
++            if !ok {
++                a.rollback();
++                gen.undo();
++                continue;
++            }
++            if accept {
++                a.commit();
++                gen.keep();
++                cur = obj;
++            } else {
++                a.rollback();
++                gen.undo();
++            }
++            if accept {
++                break;
++            }
++        }
++    }
++    assert!(next == windows.len(), "世代数が窓に届きません");
++    out.push_str("end\n");
++}
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' rs.orig/expect/Cargo.toml rs/expect/Cargo.toml
+--- rs.orig/expect/Cargo.toml	1970-01-01 09:00:00.000000000 +0900
++++ rs/expect/Cargo.toml	2026-12-10 22:03:02.258453900 +0900
+@@ -0,0 +1,7 @@
++[package]
++name = "expect"
++version = "0.0.0"
++edition = "2021"
++
++[dependencies]
++evalcore = { path = "../evalcore" }
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' rs.orig/expect/src/main.rs rs/expect/src/main.rs
+--- rs.orig/expect/src/main.rs	1970-01-01 09:00:00.000000000 +0900
++++ rs/expect/src/main.rs	2026-12-10 22:03:02.276497200 +0900
+@@ -0,0 +1,29 @@
++//! 題材の期待値を書き出す。
++//!   expect <インスタンスのディレクトリ> <出力のディレクトリ> short|long
++//! short: 木に置く分 (3 つの時点 × 実行可能 10・実行不能 10)。long: 長い照合の分 (5 つの時点 × 各 2000・2000)。
++
++use evalcore::{expect_dump, SaSetting, Window};
++
++const NAMES: [&str; 6] = ["small_100_10", "small_270_36", "medium_100_10", "medium_270_36", "large_100_10", "large_270_36"];
++
++fn main() {
++    let args: Vec<String> = std::env::args().collect();
++    let (inst_dir, out_dir, mode) = (&args[1], &args[2], args[3].as_str());
++    assert!(evalcore::mt::self_test(), "mt19937_64 の実装が規格の値と合いません");
++    let windows: Vec<Window> = match mode {
++        "short" => [0, 1000, 2500].iter().map(|&g| Window { at_gen: g, feasible: 10, infeasible: 10 }).collect(),
++        "long" => [0, 500, 1500, 2500, 2900].iter().map(|&g| Window { at_gen: g, feasible: 2000, infeasible: 2000 }).collect(),
++        _ => panic!("mode は short か long"),
++    };
++    for name in NAMES {
++        let text = std::fs::read_to_string(format!("{inst_dir}/{name}.txt")).expect("インスタンスを読めません");
++        let inst = evalcore::inst::load(&text);
++        let s = SaSetting { max_gen: 3000, t0: 10.0, t1: 0.01, seed: 1, lines: 0 };
++        let mut out = format!("kumiko-nested-partition-expect 1\ninstance {name}\n");
++        expect_dump(&inst, &s, &windows, &mut out);
++        std::fs::write(format!("{out_dir}/{name}.expect.txt"), &out).expect("書けません");
++        let feasible = out.lines().filter(|l| l.starts_with("trial 1")).count();
++        let infeasible = out.lines().filter(|l| l.starts_with("trial 0")).count();
++        eprintln!("{name}: checkpoints={} feasible_trials={feasible} infeasible_trials={infeasible} bytes={}", windows.len(), out.len());
++    }
++}
