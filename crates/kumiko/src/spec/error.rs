@@ -45,8 +45,28 @@ pub enum Axis {
     ColumnsOfRow { row: usize },
 }
 
+/// 定数の表のセルの場所。行と列は 0 から数える。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellPlace {
+    /// 1 次元の表の、行 `row` のセル。
+    Table { row: usize },
+    /// 2 次元の表の、行 `row`・列 `column` のセル。
+    Matrix { row: usize, column: usize },
+}
+
+/// 範囲外のキーがあった場所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPlace {
+    /// キーを値に持つ定数のセル。
+    Cell(CellPlace),
+    /// 集合のセルの要素 (集合の表の行 `row`)。
+    SetElement { row: usize },
+    /// 式のリテラル。
+    Literal,
+}
+
 /// 仕様の宣言と確定の誤り。どの宣言の何が誤りかを持つ。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SpecError {
     /// 宣言が、宣言されていないキー空間を使った。`key_type` は印の型の Rust の名前。
     KeySpaceUndeclared {
@@ -66,12 +86,17 @@ pub enum SpecError {
     /// キー (定数のセル・集合のセルの要素・式のリテラル) が、キー空間の範囲外である。
     KeyOutOfRange {
         decl: DeclRef,
+        place: KeyPlace,
         key_space: Name,
         size: usize,
         index: usize,
     },
     /// 定数のセルの実数が非有限である。
-    NonFiniteConstant { decl: DeclRef, value: f64 },
+    NonFiniteConstant {
+        decl: DeclRef,
+        place: CellPlace,
+        value: f64,
+    },
     /// 式の実数のリテラルが非有限である。
     NonFiniteLiteral { decl: DeclRef, value: f64 },
     /// 目的の項の重みが非有限である。
@@ -110,6 +135,25 @@ impl fmt::Display for DeclKind {
 impl fmt::Display for DeclRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} \"{}\"", self.kind, self.name)
+    }
+}
+
+impl fmt::Display for CellPlace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Table { row } => write!(f, "行 {row} のセル"),
+            Self::Matrix { row, column } => write!(f, "行 {row}・列 {column} のセル"),
+        }
+    }
+}
+
+impl fmt::Display for KeyPlace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cell(cell) => cell.fmt(f),
+            Self::SetElement { row } => write!(f, "行 {row} の集合の要素"),
+            Self::Literal => f.write_str("式のリテラル"),
+        }
     }
 }
 
@@ -161,15 +205,16 @@ impl fmt::Display for SpecError {
             },
             Self::KeyOutOfRange {
                 decl,
+                place,
                 key_space,
                 size,
                 index,
             } => write!(
                 f,
-                "{decl}: キーが範囲外です。キー空間 \"{key_space}\" の大きさ {size} に対し、位置 {index} です。"
+                "{decl} の {place}: キーが範囲外です。キー空間 \"{key_space}\" の大きさ {size} に対し、位置 {index} です。"
             ),
-            Self::NonFiniteConstant { decl, value } => {
-                write!(f, "{decl}: セルの実数が非有限 ({value}) です。")
+            Self::NonFiniteConstant { decl, place, value } => {
+                write!(f, "{decl} の {place}: 実数が非有限 ({value}) です。")
             }
             Self::NonFiniteLiteral { decl, value } => write!(
                 f,

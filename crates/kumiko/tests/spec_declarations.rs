@@ -2,8 +2,8 @@
 
 use kumiko::name;
 use kumiko::spec::{
-    Axis, DeclKind, Key, KeySet, Matrix, Partition, Quantity, Scalar, SetTable, SpecBuilder,
-    SpecError, Table, Where, Writes, first_match, if_else, literal, select,
+    Axis, CellPlace, DeclKind, DeclRef, Key, KeyPlace, KeySet, Matrix, Partition, Quantity, Scalar,
+    SetTable, SpecBuilder, SpecError, Table, Where, Writes, first_match, if_else, literal, select,
 };
 
 struct Machine;
@@ -68,6 +68,10 @@ fn builder_with_handles() -> (SpecBuilder, Handles) {
     )
 }
 
+fn decl(kind: DeclKind, name: kumiko::spec::Name) -> DeclRef {
+    DeclRef { kind, name }
+}
+
 fn is_about(error: &SpecError, kind: DeclKind, name: &str) -> bool {
     let decl = match error {
         SpecError::KeySpaceUndeclared { decl, .. }
@@ -91,11 +95,13 @@ fn a_key_space_cannot_be_redeclared() {
         let error = spec
             .key_space::<Machine>(name!("別名"), size)
             .expect_err("同じ印の型の再宣言");
-        assert!(
-            matches!(&error, SpecError::KeySpaceRedeclared { declared_as, .. } if declared_as.as_str() == "機械"),
-            "{error:?}"
+        assert_eq!(
+            error,
+            SpecError::KeySpaceRedeclared {
+                decl: decl(DeclKind::KeySpace, name!("別名")),
+                declared_as: name!("機械"),
+            }
         );
-        assert!(is_about(&error, DeclKind::KeySpace, "別名"), "{error:?}");
     }
 }
 
@@ -173,30 +179,29 @@ fn a_table_must_be_as_long_as_its_key_space() {
     let error = spec
         .constant_table::<Job, i64>(name!("短い表"), vec![1, 2])
         .expect_err("セルが 1 つ足りない");
-    assert!(
-        matches!(
-            &error,
-            SpecError::SizeMismatch { axis: Axis::Rows, key_space, expected: 3, actual: 2, .. }
-                if key_space.as_str() == "作業"
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::SizeMismatch {
+            decl: decl(DeclKind::Constant, name!("短い表")),
+            axis: Axis::Rows,
+            key_space: name!("作業"),
+            expected: 3,
+            actual: 2,
+        }
     );
-    assert!(is_about(&error, DeclKind::Constant, "短い表"));
 
     let error = spec
         .constant_set_table::<Job, KeySet<Machine>>(name!("長い集合の表"), vec![KeySet::new(); 4])
         .expect_err("セルが 1 つ多い");
-    assert!(
-        matches!(
-            error,
-            SpecError::SizeMismatch {
-                axis: Axis::Rows,
-                expected: 3,
-                actual: 4,
-                ..
-            }
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::SizeMismatch {
+            decl: decl(DeclKind::Constant, name!("長い集合の表")),
+            axis: Axis::Rows,
+            key_space: name!("作業"),
+            expected: 3,
+            actual: 4,
+        }
     );
 }
 
@@ -206,13 +211,15 @@ fn a_matrix_must_match_both_key_spaces() {
     let error = spec
         .constant_matrix::<Machine, Job, f64>(name!("行が足りない"), vec![vec![1.0, 2.0, 3.0]])
         .expect_err("行が 1 つ足りない");
-    assert!(
-        matches!(
-            &error,
-            SpecError::SizeMismatch { axis: Axis::Rows, key_space, expected: 2, actual: 1, .. }
-                if key_space.as_str() == "機械"
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::SizeMismatch {
+            decl: decl(DeclKind::Constant, name!("行が足りない")),
+            axis: Axis::Rows,
+            key_space: name!("機械"),
+            expected: 2,
+            actual: 1,
+        }
     );
 
     let error = spec
@@ -221,20 +228,16 @@ fn a_matrix_must_match_both_key_spaces() {
             vec![vec![1.0, 2.0, 3.0], vec![4.0]],
         )
         .expect_err("行 1 の列が足りない");
-    assert!(
-        matches!(
-            &error,
-            SpecError::SizeMismatch {
-                axis: Axis::ColumnsOfRow { row: 1 },
-                key_space,
-                expected: 3,
-                actual: 1,
-                ..
-            } if key_space.as_str() == "作業"
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::SizeMismatch {
+            decl: decl(DeclKind::Constant, name!("内側が足りない")),
+            axis: Axis::ColumnsOfRow { row: 1 },
+            key_space: name!("作業"),
+            expected: 3,
+            actual: 1,
+        }
     );
-    assert!(is_about(&error, DeclKind::Constant, "内側が足りない"));
 
     spec.constant_matrix::<Machine, Job, f64>(
         name!("正しい行列"),
@@ -246,41 +249,82 @@ fn a_matrix_must_match_both_key_spaces() {
 #[test]
 fn keys_in_constants_must_be_in_range() {
     let mut spec = builder();
-    let errors = [
-        spec.constant_table::<Job, Key<Machine>>(
-            name!("セル"),
-            vec![machine(0), machine(1), machine(2)],
-        )
-        .expect_err("位置 2 は範囲外"),
-        spec.constant_table::<Job, Option<Key<Machine>>>(
-            name!("値無しのあるセル"),
-            vec![None, Some(machine(1)), Some(machine(2))],
-        )
-        .expect_err("位置 2 は範囲外"),
-        spec.constant_set_table::<Job, KeySet<Machine>>(
-            name!("集合の要素"),
-            vec![machines([0]), machines([1, 2]), machines([])],
-        )
-        .expect_err("位置 2 は範囲外"),
-        spec.constant_set_table::<Job, Option<KeySet<Machine>>>(
-            name!("値無しのある集合の要素"),
-            vec![None, Some(machines([2])), Some(machines([]))],
-        )
-        .expect_err("位置 2 は範囲外"),
-        spec.constant_matrix::<Machine, Machine, Key<Machine>>(
-            name!("行列のセル"),
-            vec![vec![machine(0), machine(1)], vec![machine(2), machine(0)]],
-        )
-        .expect_err("位置 2 は範囲外"),
+    let cases = [
+        (
+            "セル",
+            KeyPlace::Cell(CellPlace::Table { row: 2 }),
+            spec.constant_table::<Job, Key<Machine>>(
+                name!("セル"),
+                vec![machine(0), machine(1), machine(2)],
+            )
+            .map(|_| ()),
+        ),
+        (
+            "値無しのあるセル",
+            KeyPlace::Cell(CellPlace::Table { row: 2 }),
+            spec.constant_table::<Job, Option<Key<Machine>>>(
+                name!("値無しのあるセル"),
+                vec![None, Some(machine(1)), Some(machine(2))],
+            )
+            .map(|_| ()),
+        ),
+        (
+            "行列のセル",
+            KeyPlace::Cell(CellPlace::Matrix { row: 1, column: 0 }),
+            spec.constant_matrix::<Machine, Machine, Key<Machine>>(
+                name!("行列のセル"),
+                vec![vec![machine(0), machine(1)], vec![machine(2), machine(0)]],
+            )
+            .map(|_| ()),
+        ),
     ];
-    for error in errors {
-        assert!(
-            matches!(
-                &error,
-                SpecError::KeyOutOfRange { decl, key_space, size: 2, index: 2 }
-                    if decl.kind == DeclKind::Constant && key_space.as_str() == "機械"
-            ),
-            "{error:?}"
+    for (name, place, result) in cases {
+        assert_eq!(
+            result.expect_err("位置 2 は範囲外"),
+            SpecError::KeyOutOfRange {
+                decl: decl(
+                    DeclKind::Constant,
+                    kumiko::spec::Name::parse(name).expect("名前")
+                ),
+                place,
+                key_space: name!("機械"),
+                size: 2,
+                index: 2,
+            }
+        );
+    }
+
+    let sets = [
+        (
+            "集合の要素",
+            spec.constant_set_table::<Job, KeySet<Machine>>(
+                name!("集合の要素"),
+                vec![machines([0]), machines([1, 2]), machines([])],
+            )
+            .map(|_| ()),
+        ),
+        (
+            "値無しのある集合の要素",
+            spec.constant_set_table::<Job, Option<KeySet<Machine>>>(
+                name!("値無しのある集合の要素"),
+                vec![None, Some(machines([2])), Some(machines([]))],
+            )
+            .map(|_| ()),
+        ),
+    ];
+    for (name, result) in sets {
+        assert_eq!(
+            result.expect_err("位置 2 は範囲外"),
+            SpecError::KeyOutOfRange {
+                decl: decl(
+                    DeclKind::Constant,
+                    kumiko::spec::Name::parse(name).expect("名前")
+                ),
+                place: KeyPlace::SetElement { row: 1 },
+                key_space: name!("機械"),
+                size: 2,
+                index: 2,
+            }
         );
     }
 
@@ -297,14 +341,16 @@ fn a_key_literal_in_an_expression_must_be_in_range() {
     let error = spec
         .define::<Scalar, _>(name!("範囲外の引き"), handles.load.at(Key::<Job>::new(3)))
         .expect_err("位置 3 は範囲外");
-    assert!(
-        matches!(
-            &error,
-            SpecError::KeyOutOfRange { key_space, size: 3, index: 3, .. } if key_space.as_str() == "作業"
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::KeyOutOfRange {
+            decl: decl(DeclKind::Quantity, name!("範囲外の引き")),
+            place: KeyPlace::Literal,
+            key_space: name!("作業"),
+            size: 3,
+            index: 3,
+        }
     );
-    assert!(is_about(&error, DeclKind::Quantity, "範囲外の引き"));
 
     spec.define::<Scalar, _>(name!("範囲内の引き"), handles.load.at(Key::<Job>::new(2)))
         .expect("位置 2 は範囲内");
@@ -313,20 +359,41 @@ fn a_key_literal_in_an_expression_must_be_in_range() {
 #[test]
 fn constants_must_be_finite() {
     let mut spec = builder();
-    for (cells, what) in [
-        (vec![Some(1.0), Some(f64::INFINITY)], "正の無限大"),
-        (vec![Some(f64::NAN), Some(1.0)], "非数"),
-        (vec![None, Some(f64::NEG_INFINITY)], "負の無限大"),
+    for (cells, row, value, what) in [
+        (
+            vec![Some(1.0), Some(f64::INFINITY)],
+            1,
+            f64::INFINITY,
+            "正の無限大",
+        ),
+        (
+            vec![None, Some(f64::NEG_INFINITY)],
+            1,
+            f64::NEG_INFINITY,
+            "負の無限大",
+        ),
     ] {
         let error = spec
             .constant_table::<Machine, Option<f64>>(name!("非有限の表"), cells)
             .expect_err(what);
-        assert!(
-            matches!(&error, SpecError::NonFiniteConstant { value, .. } if !value.is_finite()),
-            "{error:?}"
+        assert_eq!(
+            error,
+            SpecError::NonFiniteConstant {
+                decl: decl(DeclKind::Constant, name!("非有限の表")),
+                place: CellPlace::Table { row },
+                value,
+            }
         );
-        assert!(is_about(&error, DeclKind::Constant, "非有限の表"));
     }
+
+    let error = spec
+        .constant_table::<Machine, Option<f64>>(name!("非数の表"), vec![Some(f64::NAN), Some(1.0)])
+        .expect_err("非数");
+    assert!(
+        matches!(&error, SpecError::NonFiniteConstant { place: CellPlace::Table { row: 0 }, value, .. } if value.is_nan()),
+        "{error:?}"
+    );
+    assert!(is_about(&error, DeclKind::Constant, "非数の表"));
 
     let error = spec
         .constant_matrix::<Machine, Machine, f64>(
@@ -335,9 +402,10 @@ fn constants_must_be_finite() {
         )
         .expect_err("非数");
     assert!(
-        matches!(error, SpecError::NonFiniteConstant { .. }),
+        matches!(&error, SpecError::NonFiniteConstant { place: CellPlace::Matrix { row: 1, column: 0 }, value, .. } if value.is_nan()),
         "{error:?}"
     );
+    assert!(is_about(&error, DeclKind::Constant, "非有限の行列"));
 }
 
 #[test]
@@ -348,11 +416,13 @@ fn real_literals_must_be_finite_in_every_kind_of_expression() {
     let error = spec
         .define(name!("量"), &load + f64::INFINITY)
         .expect_err("正の無限大のリテラル");
-    assert!(
-        matches!(&error, SpecError::NonFiniteLiteral { value, .. } if *value == f64::INFINITY),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::NonFiniteLiteral {
+            decl: decl(DeclKind::Quantity, name!("量")),
+            value: f64::INFINITY,
+        }
     );
-    assert!(is_about(&error, DeclKind::Quantity, "量"));
 
     let error = spec
         .constraint(name!("制約"), load.lt(f64::NAN))
@@ -366,26 +436,38 @@ fn real_literals_must_be_finite_in_every_kind_of_expression() {
     let error = spec
         .objective_term(name!("項"), 1.0, f64::NEG_INFINITY)
         .expect_err("負の無限大のリテラル");
-    assert!(
-        matches!(error, SpecError::NonFiniteLiteral { .. }),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::NonFiniteLiteral {
+            decl: decl(DeclKind::ObjectiveTerm, name!("項")),
+            value: f64::NEG_INFINITY,
+        }
     );
-    assert!(is_about(&error, DeclKind::ObjectiveTerm, "項"));
 }
 
 #[test]
 fn an_objective_weight_must_be_finite() {
     let mut spec = builder();
-    for weight in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+    for weight in [f64::INFINITY, f64::NEG_INFINITY] {
         let error = spec
             .objective_term(name!("項"), weight, 1.0)
             .expect_err("非有限の重み");
-        assert!(
-            matches!(&error, SpecError::NonFiniteWeight { value, .. } if !value.is_finite()),
-            "{error:?}"
+        assert_eq!(
+            error,
+            SpecError::NonFiniteWeight {
+                decl: decl(DeclKind::ObjectiveTerm, name!("項")),
+                value: weight,
+            }
         );
-        assert!(is_about(&error, DeclKind::ObjectiveTerm, "項"));
     }
+    let error = spec
+        .objective_term(name!("項"), f64::NAN, 1.0)
+        .expect_err("非数の重み");
+    assert!(
+        matches!(&error, SpecError::NonFiniteWeight { value, .. } if value.is_nan()),
+        "{error:?}"
+    );
+    assert!(is_about(&error, DeclKind::ObjectiveTerm, "項"));
     spec.objective_term(name!("有限"), -2.5, 1.0)
         .expect("有限の重み");
 }
@@ -553,11 +635,13 @@ fn a_move_cannot_write_the_same_decision_twice() {
             ],
         )
         .expect_err("同じ決定変数を 2 度書く");
-    assert!(
-        matches!(&error, SpecError::DecisionWrittenTwice { decision, .. } if decision.as_str() == "割当"),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SpecError::DecisionWrittenTwice {
+            decl: decl(DeclKind::Move, name!("二度書き")),
+            decision: name!("割当"),
+        }
     );
-    assert!(is_about(&error, DeclKind::Move, "二度書き"));
 
     let backup = spec
         .partition::<Machine, Job>(name!("予備の割当"))
@@ -603,6 +687,36 @@ fn a_rejected_declaration_does_not_enter_the_spec() {
     assert!(spec.constraints().is_empty());
     assert!(spec.objective_terms().is_empty());
     assert!(spec.moves().is_empty());
+}
+
+#[test]
+fn a_message_says_which_cell_is_wrong() {
+    let mut spec = builder();
+    let non_finite = spec
+        .constant_matrix::<Machine, Job, f64>(
+            name!("行列"),
+            vec![vec![0.0, 0.0, 0.0], vec![0.0, 0.0, f64::INFINITY]],
+        )
+        .expect_err("行 1・列 2 が非有限");
+    assert!(
+        non_finite
+            .to_string()
+            .starts_with("定数 \"行列\" の 行 1・列 2 のセル:"),
+        "{non_finite}"
+    );
+
+    let out_of_range = spec
+        .constant_set_table::<Job, KeySet<Machine>>(
+            name!("集合"),
+            vec![machines([]), machines([]), machines([5])],
+        )
+        .expect_err("行 2 の要素が範囲外");
+    assert!(
+        out_of_range
+            .to_string()
+            .starts_with("定数 \"集合\" の 行 2 の集合の要素:"),
+        "{out_of_range}"
+    );
 }
 
 #[test]

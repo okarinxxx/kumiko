@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::aggregate::{Matrix, SetTable};
-use super::error::{Axis, DeclKind, DeclPosition, DeclRef, DuplicateName, SpecError};
+use super::error::{
+    Axis, CellPlace, DeclKind, DeclPosition, DeclRef, DuplicateName, KeyPlace, SpecError,
+};
 use super::expr::{
     ConstantHandle, DecisionHandle, Expr, Operand, Partition, Quantity, QuantityHandle, Table,
 };
@@ -141,7 +143,14 @@ impl SpecBuilder {
         let rows = KeyType::of::<K>();
         self.check_len(&decl, Axis::Rows, rows, cells.len())?;
         let cell = C::plain_type();
-        let cells = self.checked_cells(&decl, cell, cells)?;
+        let cells = self.checked_cells(
+            &decl,
+            cell,
+            cells
+                .into_iter()
+                .enumerate()
+                .map(|(row, value)| (CellPlace::Table { row }, value)),
+        )?;
         let id = self.push_constant(ConstantDecl {
             name,
             rows,
@@ -179,10 +188,11 @@ impl SpecBuilder {
         self.declared_key_space(&decl, element)?;
         let cells = cells
             .into_iter()
-            .map(|cell| {
+            .enumerate()
+            .map(|(row, cell)| {
                 let elements = cell.into_elements();
                 for &index in elements.iter().flatten() {
-                    self.check_key(&decl, element, index)?;
+                    self.check_key(&decl, element, KeyPlace::SetElement { row }, index)?;
                 }
                 Ok(elements)
             })
@@ -235,7 +245,19 @@ impl SpecBuilder {
             )?;
         }
         let cell = V::plain_type();
-        let cells = self.checked_cells(&decl, cell, cells.into_iter().flatten())?;
+        let cells = self.checked_cells(
+            &decl,
+            cell,
+            cells
+                .into_iter()
+                .enumerate()
+                .flat_map(|(row, cells_of_row)| {
+                    cells_of_row
+                        .into_iter()
+                        .enumerate()
+                        .map(move |(column, value)| (CellPlace::Matrix { row, column }, value))
+                }),
+        )?;
         let id = self.push_constant(ConstantDecl {
             name,
             rows,
@@ -554,13 +576,20 @@ impl SpecBuilder {
         }
     }
 
-    fn check_key(&self, decl: &DeclRef, key: KeyType, index: usize) -> Result<(), SpecError> {
+    fn check_key(
+        &self,
+        decl: &DeclRef,
+        key: KeyType,
+        place: KeyPlace,
+        index: usize,
+    ) -> Result<(), SpecError> {
         let space = self.declared_key_space(decl, key)?;
         if index < space.size {
             Ok(())
         } else {
             Err(SpecError::KeyOutOfRange {
                 decl: decl.clone(),
+                place,
                 key_space: space.name.clone(),
                 size: space.size,
                 index,
@@ -573,11 +602,12 @@ impl SpecBuilder {
         decl: &DeclRef,
         key_space: Option<KeyType>,
         atom: Atom,
-        non_finite: fn(DeclRef, f64) -> SpecError,
+        place: KeyPlace,
+        non_finite: impl FnOnce(f64) -> SpecError,
     ) -> Result<(), SpecError> {
         match (atom, key_space) {
-            (Atom::Real(value), _) if !value.is_finite() => Err(non_finite(decl.clone(), value)),
-            (Atom::Key(index), Some(key)) => self.check_key(decl, key, index),
+            (Atom::Real(value), _) if !value.is_finite() => Err(non_finite(value)),
+            (Atom::Key(index), Some(key)) => self.check_key(decl, key, place, index),
             _ => Ok(()),
         }
     }
@@ -586,7 +616,7 @@ impl SpecBuilder {
         &self,
         decl: &DeclRef,
         cell: PlainType,
-        cells: impl IntoIterator<Item = C>,
+        cells: impl IntoIterator<Item = (CellPlace, C)>,
     ) -> Result<Vec<Option<Atom>>, SpecError> {
         let key_space = ValueType::Plain(cell).key_type();
         if let Some(key) = key_space {
@@ -594,11 +624,15 @@ impl SpecBuilder {
         }
         cells
             .into_iter()
-            .map(|value| {
+            .map(|(place, value)| {
                 let atom = value.into_cell();
                 if let Some(atom) = atom {
-                    self.check_atom(decl, key_space, atom, |decl, value| {
-                        SpecError::NonFiniteConstant { decl, value }
+                    self.check_atom(decl, key_space, atom, KeyPlace::Cell(place), |value| {
+                        SpecError::NonFiniteConstant {
+                            decl: decl.clone(),
+                            place,
+                            value,
+                        }
                     })?;
                 }
                 Ok(atom)
@@ -639,11 +673,16 @@ impl SpecBuilder {
             self.declared_key_space(decl, key)?;
         }
         match &node.op {
-            Op::Literal(atom) => {
-                self.check_atom(decl, node.value.key_type(), *atom, |decl, value| {
-                    SpecError::NonFiniteLiteral { decl, value }
-                })
-            }
+            Op::Literal(atom) => self.check_atom(
+                decl,
+                node.value.key_type(),
+                *atom,
+                KeyPlace::Literal,
+                |value| SpecError::NonFiniteLiteral {
+                    decl: decl.clone(),
+                    value,
+                },
+            ),
             Op::Constant(constant)
             | Op::MatrixLookup {
                 matrix: constant, ..

@@ -88,7 +88,9 @@ pub mod vocabulary;
 
 pub use aggregate::{Matrix, Row, SelectFrom, Selection, SetTable, Where, first_match, select};
 pub use builder::{SpecBuilder, Writes};
-pub use error::{Axis, DeclKind, DeclPosition, DeclRef, DuplicateName, SpecError};
+pub use error::{
+    Axis, CellPlace, DeclKind, DeclPosition, DeclRef, DuplicateName, KeyPlace, SpecError,
+};
 pub use expr::{
     ConstantHandle, DecisionHandle, Expr, Operand, Partition, Quantity, QuantityHandle, Role,
     Table, Unnamed, if_else, literal,
