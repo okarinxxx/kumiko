@@ -243,6 +243,71 @@ fn busy_text(busy: &Result<Busy, String>) -> String {
     }
 }
 
+/// 動いている `cargo`・`rustc` のプロセスの数。`tasklist` で数える。
+///
+/// `cargo run` で起動すると、その `cargo` が 1 つ数に入る。本番の測りでは、実行ファイルを直に起動する。
+fn builders() -> Result<usize, String> {
+    let output = Command::new("tasklist")
+        .args(["/fo", "csv", "/nh"])
+        .output()
+        .map_err(|e| format!("tasklist を起動できません: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text
+        .lines()
+        .filter_map(|line| line.split(',').next())
+        .map(|name| name.trim_matches('"').to_ascii_lowercase())
+        .filter(|name| name == "cargo.exe" || name == "rustc.exe")
+        .count())
+}
+
+/// CPU 全体の平均がこれ以下なら、静かと見る (%)。
+const QUIET_BUSY: f64 = 10.0;
+
+/// 走らせる前か後の、機械の様子。
+struct Machine {
+    busy: Result<Busy, String>,
+    builders: Result<usize, String>,
+}
+
+impl Machine {
+    fn look() -> Self {
+        Self {
+            builders: builders(),
+            busy: busy(),
+        }
+    }
+
+    fn quiet(&self) -> bool {
+        matches!(self.builders, Ok(0))
+            && self.busy.as_ref().is_ok_and(|busy| busy.mean <= QUIET_BUSY)
+    }
+
+    fn text(&self) -> String {
+        let builders = match &self.builders {
+            Ok(count) => format!("{count} 個"),
+            Err(why) => format!("数えられませんでした ({why})"),
+        };
+        format!(
+            "CPU 全体 {}、動いている cargo・rustc のプロセス {builders}",
+            busy_text(&self.busy)
+        )
+    }
+}
+
+/// 数字を判定に使えるかどうかの 1 行。静かでなければ、仮の数字と書く。
+fn quietness(before: &Machine, after: &Machine) -> String {
+    let rule = format!(
+        "走らせる前と後の両方で、cargo・rustc のプロセスが 0 個で、CPU 全体の平均が {QUIET_BUSY}% 以下"
+    );
+    if before.quiet() && after.quiet() {
+        format!("機械は静かでした ({rule})。")
+    } else {
+        format!(
+            "**数字は全て仮です。** 機械が静かだと確かめられませんでした (静かと見る条件: {rule})。速さの良し悪しを、この数字で判断しないでください。"
+        )
+    }
+}
+
 struct Sample {
     round: u32,
     replica: usize,
@@ -301,12 +366,9 @@ fn same_work(samples: &[Sample], config: usize, arm: &str) -> bool {
     keys.len() <= 1
 }
 
-fn table(samples: &[Sample], options: &Options, notes: &[String]) -> String {
+fn table(samples: &[Sample], options: &Options, notes: &[String], quietness: &str) -> String {
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "\n(数字は全て仮。他のセッションのビルドで機械が忙しい。速さの良し悪しは、基準の環境の本番の測りで判断する)"
-    );
+    let _ = writeln!(out, "\n{quietness}");
     let _ = writeln!(
         out,
         "\n## µs/試行 (腕ごと・構成ごとに、全ての複製と巡の値から取る。巡 {}・複製 {REPLICAS}・各構成の各腕 {} 回)",
@@ -502,11 +564,8 @@ pub fn measure(args: &[&str]) -> Result<(), String> {
             ));
         }
     }
-    let before = busy();
-    println!(
-        "走らせる前の機械の忙しさ (CPU 全体): {}",
-        busy_text(&before)
-    );
+    let before = Machine::look();
+    println!("走らせる前の機械: {}", before.text());
     let mut pin = Pin {
         mask: Some(options.affinity),
     };
@@ -544,8 +603,8 @@ pub fn measure(args: &[&str]) -> Result<(), String> {
             }
         }
     }
-    let after = busy();
-    println!("走らせた後の機械の忙しさ (CPU 全体): {}", busy_text(&after));
+    let after = Machine::look();
+    println!("走らせた後の機械: {}", after.text());
     println!(
         "固定: {}",
         match pin.mask {
@@ -553,7 +612,10 @@ pub fn measure(args: &[&str]) -> Result<(), String> {
             None => "できませんでした (普通に走らせた。理由は下の注)".to_owned(),
         }
     );
-    print!("{}", table(&samples, &options, &notes));
+    print!(
+        "{}",
+        table(&samples, &options, &notes, &quietness(&before, &after))
+    );
     if let Some(path) = &options.out {
         std::fs::write(path, csv(&samples))
             .map_err(|e| format!("{} を書けません: {e}", path.display()))?;
