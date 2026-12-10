@@ -6,8 +6,9 @@
 //!   最初の走りで固定できなければ、全ての走りを固定なしで走らせて、数字を仮とする。途中で固定できなくなったら止める。
 //! - 腕の順は、巡と複製の番号の偶奇で入れ替える (1 巡でも、2 つの腕が走る順の偏りが釣り合う)。
 //! - 数字は、構成 × 腕ごとに、全ての複製と巡の値を集めて取る。
-//! - 機械の様子 (CPU の使用率と、動いている `cargo`・`rustc`) を、走らせる前・構成が終わるたび・走らせた後に取る。
-//!   どれか 1 回でも静かでなければ、数字を仮とする。
+//! - 機械の様子 (CPU の使用率と、動いている `cargo`・`rustc`) を、走らせる前と、構成が終わるたびに取る
+//!   (最後の構成の後の 1 回が「走らせた後」である)。どれか 1 回でも静かでないとき、固定できなかったとき、
+//!   固定のマスクが 1 つの論理プロセッサでないときは、数字を仮とする。
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -16,7 +17,7 @@ use std::process::Command;
 
 use crate::record::{Arm, HEADER, Record};
 
-/// 構成と段の数 (試作と同じ)。
+/// 構成と段の数。
 pub(crate) const CONFIGS: [(&str, u64); 6] = [
     ("small_100_10", 30_000),
     ("small_270_36", 30_000),
@@ -26,9 +27,11 @@ pub(crate) const CONFIGS: [(&str, u64); 6] = [
     ("large_270_36", 120_000),
 ];
 const REPLICAS: usize = 4;
+// 腕の順を偶奇で入れ替えるので、偶数でないと順の偏りが釣り合わない。
+const _: () = assert!(REPLICAS.is_multiple_of(2));
 const SEED: u64 = 1;
 const ARMS: [&str; 2] = ["bare", "kumiko"];
-/// 既定で固定する論理プロセッサ (下から 6 番目)。
+/// 既定で固定する論理プロセッサ (0 から数えて 6 番)。
 const DEFAULT_AFFINITY: u64 = 0x40;
 /// 走らせる前と後に、CPU の使用率を取る回数 (1 秒おき)。
 const BUSY_SAMPLES_AT_ENDS: u32 = 5;
@@ -233,7 +236,7 @@ struct Busy {
 
 /// 固定した論理プロセッサと物理コアを分け合う論理プロセッサの番号。マスクが 1 つの論理プロセッサでなければ決まらない。
 ///
-/// 偶数番とその次の番が 1 つの物理コアに載る機械を前提にする (基準の環境がそうである)。
+/// 偶数番とその次の番が 1 つの物理コアに載ることを前提にする (確かめてはいない)。
 fn sibling(mask: u64) -> Option<u32> {
     (mask.count_ones() == 1).then(|| mask.trailing_zeros() ^ 1)
 }
@@ -594,20 +597,29 @@ fn table(samples: &[Sample], options: &Options, quietness: &str) -> String {
             );
         }
     }
-    for arm in ARMS {
+    let mut warn_unless_moved = |what: &str, arm: Option<&str>, of: fn(&Record) -> u16| {
         let distinct: BTreeSet<u16> = samples
             .iter()
-            .filter(|sample| sample.record.arm.name() == arm)
-            .map(|sample| sample.record.driver_probe)
+            .filter(|sample| arm.is_none_or(|arm| sample.record.arm.name() == arm))
+            .map(|sample| of(&sample.record))
             .collect();
         if distinct.len() < REPLICAS {
             let _ = writeln!(
                 out,
-                "- 警告: {arm} の駆動の関数の番地が、複製 {REPLICAS} 本で {} 通りしかありません。詰め物が駆動の関数に効いていません。",
+                "- 警告: {what}の番地が、複製 {REPLICAS} 本で {} 通りしかありません。詰め物がこの関数に効いていません。",
                 distinct.len()
             );
         }
-    }
+    };
+    warn_unless_moved("評価器の熱い関数", None, |record| record.probe);
+    warn_unless_moved("素の駆動の関数", Some("bare"), |record| {
+        record.driver_probe
+    });
+    warn_unless_moved(
+        "既定の求解の駆動の関数",
+        Some("kumiko"),
+        |record| record.driver_probe,
+    );
     let _ = writeln!(
         out,
         "- 全ての走りが同じ仕事を測ったか (腕ごと・構成ごとに、複製・巡で試行・実行可能・受理・最良値が一致): {}",

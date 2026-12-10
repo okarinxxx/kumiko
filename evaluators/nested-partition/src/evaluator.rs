@@ -13,7 +13,7 @@ pub struct NestedPartition {
     hand: Hand,
     generator: MoveGen,
     trial: Vec<Transfer>,
-    kinds: [MoveKind; 22],
+    kinds: [MoveKind; MOVE_NAMES.len()],
     products_of_vps: Partition<Vp, Product>,
     vps_of_sps: Partition<Sp, Vp>,
     sps_of_usps: Partition<Usp, Sp>,
@@ -27,13 +27,14 @@ impl NestedPartition {
     ///
     /// # Panics
     ///
-    /// 初期解が実行不能のとき、または注文が 64 を超えるとき。
+    /// 初期解が実行不能のとき、注文が 64 を超えるとき、または合金の番号が 32 以上のとき。
     pub fn new(model: &Model, instance: &Instance) -> Result<Self, UnknownMove> {
         let mut kinds = Vec::with_capacity(MOVE_NAMES.len());
         for name in MOVE_NAMES {
             kinds.push(MoveKind::named(&model.spec, name)?);
         }
-        let kinds: [MoveKind; 22] = kinds.try_into().expect("手の名前は 22 個");
+        let kinds: [MoveKind; MOVE_NAMES.len()] =
+            kinds.try_into().expect("手の名前と同じ数だけ積んだ");
         Ok(Self {
             hand: Hand::new(instance),
             generator: MoveGen::new(instance, Mirror::new(instance)),

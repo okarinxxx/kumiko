@@ -1,8 +1,8 @@
 //! 素の駆動の値の列 (手・実行可能か・目的関数値・受理を畳んだハッシュ) が、試作 (Rust の safe の版) の記録と一致することを確かめる。
 //!
 //! 期待値は、試作の `out/trace.csv` の `rs-safe` の行 (種 1) である。書き換えるときは、
-//! 違いの理由を突き止めてからにする。時間がかかるので、Debug では一番速い構成の 1 つ (`small_270_36`) だけを走らせる
-//! (Debug の 1 試行は Release の約 15 倍かかる)。6 構成は Release の段で走らせる。
+//! 違いの理由を突き止めてからにする。時間がかかるので、Debug では一番速い構成の 1 つ (`small_270_36`) だけを走らせる。
+//! 6 構成は Release の段で走らせる。
 #![forbid(unsafe_code)]
 
 use nested_partition::{NestedPartition, instance, model};

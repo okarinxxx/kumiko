@@ -15,7 +15,7 @@ use nested_partition::instance::{self, Instance};
 /// 探索の設定。素の駆動も、基盤に差した探索も、同じ値を使う。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Setting {
-    /// 段の数 (small 30,000・medium 60,000・large 120,000)。
+    /// 段の数。
     pub stages: u64,
     pub t0: f64,
     pub t1: f64,

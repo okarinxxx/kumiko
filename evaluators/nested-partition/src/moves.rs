@@ -175,7 +175,7 @@ struct UndoEntry {
 
 const REDRAW: usize = 100;
 
-/// 手の生成 (common.h の MoveGen の写し。乱数を引く順を変えない)
+/// 手の生成。乱数を引く順は、`np-bench` の `tests/bare_trace.rs` の期待値が固定する。
 pub struct MoveGen {
     m: Mirror,
     order: Vec<u32>,

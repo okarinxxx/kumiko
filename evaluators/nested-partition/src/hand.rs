@@ -535,7 +535,7 @@ fn eval_slab(
     vps.clear();
     sps.clear();
     usps.clear();
-    // 段 A: VP の基本量 (スラブによらない) と制約 C1。
+    // 段 A: VP の基本量 (スラブによらない) と制約 vp_single_order_with_type。
     for &u in kids[3][s as usize].iter() {
         let mut ul = UspL {
             id: u,
@@ -572,7 +572,7 @@ fn eval_slab(
                 }
                 vl.live = vl.vo.is_some();
                 if count > 0 && !(single && vl.vo.is_some()) {
-                    return false; // C1
+                    return false; // vp_single_order_with_type
                 }
                 vps.push(vl);
             }
@@ -595,33 +595,33 @@ fn eval_slab(
             }
             sl.live = sl.live_count > 0;
             if cant_any(sl.orders, &tab.cant_sp) {
-                return false; // C2
+                return false; // sp_no_conflict
             }
             if alloy_count(sl.orders, &tab.alloy) > 2 {
-                return false; // C8
+                return false; // sp_alloys_at_most_two
             }
             ul.orders |= sl.orders;
             ul.live_count += sl.live as i64;
         }
         ul.live = ul.live_count > 0;
         if cant_any(ul.orders, &tab.cant_usp) {
-            return false; // C9
+            return false; // usp_no_conflict
         }
         if alloy_count(ul.orders, &tab.alloy) > 2 {
-            return false; // C14
+            return false; // usp_alloys_at_most_two
         }
         if ul.live && ul.orders == 0 {
-            return false; // C10
+            return false; // usp_has_orders
         }
         slab_orders |= ul.orders;
         slab_live_count += ul.live as i64;
     }
     let slab_live = slab_live_count > 0;
     if cant_any(slab_orders, &tab.cant_slab) {
-        return false; // C15
+        return false; // slab_no_conflict
     }
     if alloy_count(slab_orders, &tab.alloy) > 2 {
-        return false; // C20
+        return false; // slab_alloys_at_most_two
     }
 
     // 段 C: スラブの注文に依る VP の量と幅。
@@ -666,7 +666,7 @@ fn eval_slab(
             slab_hw = ul.width;
         }
     }
-    // C19
+    // slab_width_in_order_range
     if let Some(hw) = slab_hw
         && slab_orders != 0
     {
@@ -680,7 +680,7 @@ fn eval_slab(
             return false;
         }
     }
-    // スラブの厚みと幅、炉の行 (C17)
+    // スラブの厚みと幅、炉の行 (slab_has_furnace_row)
     let mut face_cut = 0i64;
     if slab_orders != 0 {
         face_cut = i64::MIN;
@@ -706,9 +706,9 @@ fn eval_slab(
             thick_int >= tlo && thick_int < tup && width_int > wlo && width_int <= wup
         });
     if slab_live && furnace.is_none() {
-        return false; // C17
+        return false; // slab_has_furnace_row
     }
-    // VP の usplen の行 (C11)
+    // VP の usplen の行 (vp_has_usplen_row)
     for v in vps.iter_mut() {
         let (Some(ord), Some(hw)) = (v.order, slab_hw) else {
             if v.live {
@@ -723,7 +723,7 @@ fn eval_slab(
             .zip(&tab.usplen_width_up)
             .position(|((&m, &lo), &up)| (m >> ord & 1) != 0 && hw > lo && hw <= up);
         if v.live && row.is_none() {
-            return false; // C11
+            return false; // vp_has_usplen_row
         }
         if let Some(r) = row {
             v.usplen_normal = Some(tab.usplen_normal[r]);
@@ -742,7 +742,7 @@ fn eval_slab(
         if let Some(a) = sl.aim_thick_order {
             sl.thick = Some(tab.aim_thick[a as usize]);
         }
-        // C6
+        // sp_width_in_order_range
         if let Some(hw) = slab_hw
             && sl.orders != 0
         {
@@ -756,7 +756,7 @@ fn eval_slab(
                 return false;
             }
         }
-        // 切り揃えの行 (C3)
+        // 切り揃えの行 (sp_has_defray_row)
         if let (Some(to), Some(hw)) = (sl.thick_order, slab_hw) {
             sl.defray_row = tab
                 .defray_mask
@@ -767,7 +767,7 @@ fn eval_slab(
                 .map(|r| r as u32);
         }
         if sl.live && sl.defray_row.is_none() {
-            return false; // C3
+            return false; // sp_has_defray_row
         }
         let mut max_length_lo: OD = None;
         let mut min_length_up: OD = None;
@@ -869,17 +869,17 @@ fn eval_slab(
         if let (Some(dr), Some(w)) = (sl.defray_row, sl.weight)
             && w > tab.defray_weight_max[dr as usize]
         {
-            return false; // C4
+            return false; // sp_weight_within_defray
         }
         if let (Some(dr), Some(len)) = (sl.defray_row, sl.length)
             && len > tab.defray_length_max[dr as usize]
         {
-            return false; // C5
+            return false; // sp_length_within_defray
         }
         if let (Some(w), Some(wup)) = (sl.weight, min_weight_up)
             && w > wup
         {
-            return false; // C7
+            return false; // sp_weight_within_order
         }
         sl.pieces = 0;
         if let Some(fv) = filler
@@ -1015,10 +1015,10 @@ fn eval_slab(
         if let (Some(hot), Some(lm)) = (ul.hot, length_max)
             && hot > lm as f64
         {
-            return false; // C12
+            return false; // usp_length_within_max
         }
         if one_sp && ul.live_count + ul.copies > 1 {
-            return false; // C13
+            return false; // usp_single_sp
         }
         if let Some(f) = filler {
             ul.pieces = Some(sum_pieces + ul.copies * f.pieces);
@@ -1106,7 +1106,7 @@ fn eval_slab(
     if let Some(cl) = count_limit
         && slab_live_count + copies > cl
     {
-        return false; // C16
+        return false; // slab_usp_count_within_limit
     }
     let need = match per {
         Some(p) => base_need + copies as f64 * p,
@@ -1119,7 +1119,7 @@ fn eval_slab(
     };
     if let (true, Some(f)) = (slab_live, furnace) {
         if length > tab.furnace_length_up[f] as f64 {
-            return false; // C18
+            return false; // slab_length_within_furnace
         }
         if slab_orders != 0 {
             let mut g = f64::NEG_INFINITY;
@@ -1127,7 +1127,7 @@ fn eval_slab(
                 g = cmax(g, tab.gravity[o as usize]);
             }
             if need * g > tab.furnace_weight_up[f] {
-                return false; // C21
+                return false; // slab_weight_within_furnace
             }
         }
     }

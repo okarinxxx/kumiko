@@ -9,7 +9,7 @@ publish = false
 kind = "tool"
 
 [features]
-# 実行されない詰め物の関数の大きさを変えて、コードの配置をずらす (配置の複製)。
+# 起動時に 1 回だけ呼ぶ詰め物の関数の大きさを変えて、コードの配置をずらす (配置の複製)。
 pad1 = ["pad/pad1"]
 pad2 = ["pad1", "pad/pad2"]
 pad3 = ["pad2", "pad/pad3"]
