@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 
 use kumiko::name;
-use kumiko::spec::vocabulary::{
-    AggregateOp, Atom, BaseType, BinaryOp, Comparison, DomainType, KeyType, MatchTest, Node, Op,
-    PlainType, SelectedValues, UnaryOp, ValueType,
-};
+use kumiko::spec::vocabulary::{BaseType, BinaryOp, DomainType, KeyType, Op, PlainType, ValueType};
 use kumiko::spec::{
     Expr, Key, KeySet, Name, Quantity, Scalar, Spec, SpecBuilder, SpecError, Where, first_match,
-    if_else, literal, select,
+    if_else, literal, own_key, select,
 };
+
+mod words;
+
+use words::{EVERY_WORD, collect_words};
 
 struct Machine;
 struct Job;
@@ -95,6 +96,7 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
         name!("丸めた整数"),
         mean_load.ceil().min(mean_load.floor()).to_int(),
     )?;
+    let _: Quantity<Key<Machine>, f64> = spec.define(name!("負荷の根"), mean_load.sqrt())?;
     let _: Quantity<Key<Machine>, Option<f64>> =
         spec.define(name!("値無しのある実数"), first_load.to_real().max(1.5))?;
     let _: Quantity<Key<Machine>, i64> =
@@ -148,6 +150,12 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
         spec.define(name!("相性の和"), jobs_of.pairwise_sum(&cost))?;
     let _: Quantity<Key<Machine>, i64> =
         spec.define(name!("群ごとの負荷"), load.sum_by(&machine_of_job))?;
+    let load_class: Quantity<Key<Machine>, Key<Machine>> =
+        spec.define(name!("負荷の型"), select(&load, &jobs_of).multiset_class())?;
+    let _: Quantity<Scalar, i64> = spec.define(
+        name!("型ごとに 1 回の和"),
+        if_else(load_class.eq(own_key()), &machine_load, 0).sum_all_keys(),
+    )?;
     let total: Quantity<Scalar, i64> = spec.define(name!("負荷の総和"), load.sum_all_keys())?;
     let _: Quantity<Scalar, Key<Job>> =
         spec.define(name!("キーのリテラル"), literal(Key::<Job>::new(1)))?;
@@ -169,206 +177,6 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
     spec.objective_term(name!("総和"), 1.0, total.to_real())?;
     spec.finish()
 }
-
-fn comparison_word(comparison: Comparison) -> &'static str {
-    match comparison {
-        Comparison::Equal => "Equal",
-        Comparison::NotEqual => "NotEqual",
-        Comparison::Less => "Less",
-        Comparison::LessEqual => "LessEqual",
-        Comparison::Greater => "Greater",
-        Comparison::GreaterEqual => "GreaterEqual",
-    }
-}
-
-/// 節とその下の語彙を、全て `words` に入れて、節そのものの語を返す。
-fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'static str {
-    let word = match &node.op {
-        Op::Literal(atom) => match atom {
-            Atom::Int(_) => "Literal(Int)",
-            Atom::Real(_) => "Literal(Real)",
-            Atom::Bool(_) => "Literal(Bool)",
-            Atom::Key(_) => "Literal(Key)",
-        },
-        Op::Constant(_) => "Constant",
-        Op::Decision(_) => "Decision",
-        Op::Quantity(_) => "Quantity",
-        Op::Unary(op, operand) => {
-            collect_words(operand, words);
-            match op {
-                UnaryOp::Negate => "Negate",
-                UnaryOp::Not => "Not",
-                UnaryOp::ToReal => "ToReal",
-                UnaryOp::ToInt => "ToInt",
-                UnaryOp::Ceil => "Ceil",
-                UnaryOp::Floor => "Floor",
-                UnaryOp::HasValue => "HasValue",
-                UnaryOp::Size => "Size",
-                UnaryOp::First => "First",
-            }
-        }
-        Op::Binary(op, lhs, rhs) => {
-            collect_words(lhs, words);
-            collect_words(rhs, words);
-            match op {
-                BinaryOp::Add => "Add",
-                BinaryOp::Subtract => "Subtract",
-                BinaryOp::Multiply => "Multiply",
-                BinaryOp::Divide => "Divide",
-                BinaryOp::Compare(comparison) => comparison_word(*comparison),
-                BinaryOp::And => "And",
-                BinaryOp::Or => "Or",
-                BinaryOp::Max => "Max",
-                BinaryOp::Min => "Min",
-                BinaryOp::ValueOr => "ValueOr",
-            }
-        }
-        Op::If {
-            condition,
-            when_true,
-            when_false,
-        } => {
-            collect_words(condition, words);
-            collect_words(when_true, words);
-            collect_words(when_false, words);
-            "If"
-        }
-        Op::Lookup { table, index } => {
-            collect_words(table, words);
-            collect_words(index, words);
-            "Lookup"
-        }
-        Op::MatrixLookup {
-            matrix: _,
-            row,
-            column,
-        } => {
-            collect_words(row, words);
-            collect_words(column, words);
-            "MatrixLookup"
-        }
-        Op::Aggregate(op, selection) => {
-            let selected = match &selection.values {
-                SelectedValues::Column(values) => {
-                    collect_words(values, words);
-                    "Select(Column)"
-                }
-                SelectedValues::MatrixRow { matrix: _, row } => {
-                    collect_words(row, words);
-                    "Select(MatrixRow)"
-                }
-            };
-            words.insert(selected);
-            collect_words(&selection.keys, words);
-            match op {
-                AggregateOp::Sum => "Aggregate(Sum)",
-                AggregateOp::Max => "Aggregate(Max)",
-                AggregateOp::Min => "Aggregate(Min)",
-                AggregateOp::ArgMax => "Aggregate(ArgMax)",
-                AggregateOp::ArgMin => "Aggregate(ArgMin)",
-                AggregateOp::CountIf => "Aggregate(CountIf)",
-                AggregateOp::AnyOf => "Aggregate(AnyOf)",
-                AggregateOp::CountDistinct => "Aggregate(CountDistinct)",
-                AggregateOp::AllEqual => "Aggregate(AllEqual)",
-                AggregateOp::Distinct => "Aggregate(Distinct)",
-                AggregateOp::Union => "Aggregate(Union)",
-            }
-        }
-        Op::PairwiseSum { keys, costs: _ } => {
-            collect_words(keys, words);
-            "PairwiseSum"
-        }
-        Op::ReverseMap(_) => "ReverseMap",
-        Op::SumBy { values, groups } => {
-            collect_words(values, words);
-            collect_words(groups, words);
-            "SumBy"
-        }
-        Op::SumKeys(values) => {
-            collect_words(values, words);
-            "SumKeys"
-        }
-        Op::FirstMatch(conditions) => {
-            for condition in conditions {
-                collect_words(&condition.input, words);
-                words.insert(match condition.test {
-                    MatchTest::Compare(Comparison::Equal) => "Where(Equal)",
-                    MatchTest::Compare(Comparison::NotEqual) => "Where(NotEqual)",
-                    MatchTest::Compare(Comparison::Less) => "Where(Less)",
-                    MatchTest::Compare(Comparison::LessEqual) => "Where(LessEqual)",
-                    MatchTest::Compare(Comparison::Greater) => "Where(Greater)",
-                    MatchTest::Compare(Comparison::GreaterEqual) => "Where(GreaterEqual)",
-                    MatchTest::Member => "Where(Member)",
-                });
-            }
-            "FirstMatch"
-        }
-    };
-    words.insert(word);
-    word
-}
-
-const EVERY_WORD: [&str; 59] = [
-    "Literal(Int)",
-    "Literal(Real)",
-    "Literal(Bool)",
-    "Literal(Key)",
-    "Constant",
-    "Decision",
-    "Quantity",
-    "Negate",
-    "Not",
-    "ToReal",
-    "ToInt",
-    "Ceil",
-    "Floor",
-    "HasValue",
-    "Size",
-    "First",
-    "Add",
-    "Subtract",
-    "Multiply",
-    "Divide",
-    "Equal",
-    "NotEqual",
-    "Less",
-    "LessEqual",
-    "Greater",
-    "GreaterEqual",
-    "And",
-    "Or",
-    "Max",
-    "Min",
-    "ValueOr",
-    "If",
-    "Lookup",
-    "MatrixLookup",
-    "Select(Column)",
-    "Select(MatrixRow)",
-    "Aggregate(Sum)",
-    "Aggregate(Max)",
-    "Aggregate(Min)",
-    "Aggregate(ArgMax)",
-    "Aggregate(ArgMin)",
-    "Aggregate(CountIf)",
-    "Aggregate(AnyOf)",
-    "Aggregate(CountDistinct)",
-    "Aggregate(AllEqual)",
-    "Aggregate(Distinct)",
-    "Aggregate(Union)",
-    "PairwiseSum",
-    "ReverseMap",
-    "SumBy",
-    "SumKeys",
-    "FirstMatch",
-    "Where(Equal)",
-    "Where(NotEqual)",
-    "Where(Less)",
-    "Where(LessEqual)",
-    "Where(Greater)",
-    "Where(GreaterEqual)",
-    "Where(Member)",
-];
 
 #[test]
 fn every_word_of_the_vocabulary_can_be_declared_and_read_back() {
@@ -462,6 +270,7 @@ fn declared_expressions_carry_their_domain_and_value_type() {
             plain(BaseType::Real, false),
         ),
         ("丸めた整数", keys::<Machine>(), plain(BaseType::Int, false)),
+        ("負荷の根", keys::<Machine>(), plain(BaseType::Real, false)),
         (
             "値無しのある実数",
             keys::<Machine>(),
@@ -510,6 +319,16 @@ fn declared_expressions_carry_their_domain_and_value_type() {
         (
             "群ごとの負荷",
             keys::<Machine>(),
+            plain(BaseType::Int, false),
+        ),
+        (
+            "負荷の型",
+            keys::<Machine>(),
+            plain(key::<Machine>(), false),
+        ),
+        (
+            "型ごとに 1 回の和",
+            DomainType::Scalar,
             plain(BaseType::Int, false),
         ),
         (
@@ -646,6 +465,7 @@ fn every_way_to_write_an_operation_builds_its_own_word() {
         "ToInt": real.to_int();
         "Ceil": real.ceil();
         "Floor": real.floor();
+        "Sqrt": real.sqrt();
         "ValueOr": maybe.value_or(0), maybe.value_or(&int);
         "HasValue": maybe.has_value();
         "Size": jobs_of.size();
@@ -667,6 +487,8 @@ fn every_way_to_write_an_operation_builds_its_own_word() {
         "PairwiseSum": jobs_of.pairwise_sum(&cost);
         "SumBy": int.sum_by(&machine_of);
         "SumKeys": int.sum_all_keys();
+        "OwnKey": own_key::<Job>();
+        "MultisetClass": select(&int, &jobs_of).multiset_class(), select(cost.row(jobs_of.first()), &jobs_of).multiset_class();
         "FirstMatch": first_match([Where::eq(jobs_of.size(), &int)]), first_match([Where::member(&machine_of, &allowed)]);
         "Literal(Int)": literal::<Scalar, _>(1);
         "Literal(Real)": literal::<Scalar, _>(1.5);

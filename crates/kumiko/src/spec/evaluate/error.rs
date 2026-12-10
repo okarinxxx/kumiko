@@ -38,6 +38,10 @@ pub enum Fault {
     ToIntOutOfRange {
         value: f64,
     },
+    /// 負の実数の平方根。
+    SqrtOfNegative {
+        value: f64,
+    },
     /// 仕様の不変条件が破れている (確定した仕様では起きない。起きたら kumiko の不具合である)。
     BrokenSpec(&'static str),
 }
@@ -94,6 +98,9 @@ impl fmt::Display for Fault {
             }
             Self::ToIntOutOfRange { value } => {
                 write!(f, "実数 {value} は整数に切り捨てて収まりません (範囲外)")
+            }
+            Self::SqrtOfNegative { value } => {
+                write!(f, "負の実数 {value} の平方根は求められません")
             }
             Self::BrokenSpec(what) => write!(
                 f,
