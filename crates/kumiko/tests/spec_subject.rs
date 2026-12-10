@@ -1,6 +1,7 @@
 //! 題材 (4 段の入れ子の分割) の抜粋を宣言して、確定まで通す。
 
 use kumiko::name;
+use kumiko::spec::vocabulary::{ConstantId, DecisionId, Node, Op, QuantityId, SelectedValues};
 use kumiko::spec::{
     Key, KeySet, Spec, SpecBuilder, SpecError, Where, Writes, first_match, if_else, select,
 };
@@ -325,4 +326,162 @@ fn the_subject_objective_keeps_weights_in_declaration_order() {
         .map(|term| term.weight)
         .collect();
     assert_eq!(weights, [1.5, 1.0]);
+}
+
+/// 式の木が指す宣言の全て。語彙を網羅の match で読むので、語彙が増えるとここが書き直しを求める。
+#[derive(Default)]
+struct References {
+    constants: Vec<ConstantId>,
+    decisions: Vec<DecisionId>,
+    quantities: Vec<QuantityId>,
+}
+
+impl References {
+    fn of(root: &Node) -> Self {
+        let mut found = Self::default();
+        found.collect(root);
+        found
+    }
+
+    fn collect(&mut self, node: &Node) {
+        match &node.op {
+            Op::Literal(_) => {}
+            Op::Constant(constant) => self.constants.push(*constant),
+            Op::Decision(decision) | Op::ReverseMap(decision) => self.decisions.push(*decision),
+            Op::Quantity(quantity) => self.quantities.push(*quantity),
+            Op::Unary(_, operand) | Op::SumKeys(operand) => self.collect(operand),
+            Op::Binary(_, lhs, rhs) => {
+                self.collect(lhs);
+                self.collect(rhs);
+            }
+            Op::If {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                self.collect(condition);
+                self.collect(when_true);
+                self.collect(when_false);
+            }
+            Op::Lookup { table, index } => {
+                self.collect(table);
+                self.collect(index);
+            }
+            Op::MatrixLookup {
+                matrix,
+                row,
+                column,
+            } => {
+                self.constants.push(*matrix);
+                self.collect(row);
+                self.collect(column);
+            }
+            Op::Aggregate(_, selection) => {
+                match &selection.values {
+                    SelectedValues::Column(values) => self.collect(values),
+                    SelectedValues::MatrixRow { matrix, row } => {
+                        self.constants.push(*matrix);
+                        self.collect(row);
+                    }
+                }
+                self.collect(&selection.keys);
+            }
+            Op::PairwiseSum { keys, costs } => {
+                self.constants.push(*costs);
+                self.collect(keys);
+            }
+            Op::SumBy { values, groups } => {
+                self.collect(values);
+                self.collect(groups);
+            }
+            Op::FirstMatch(conditions) => {
+                for condition in conditions {
+                    self.constants.push(condition.column);
+                    self.collect(&condition.input);
+                }
+            }
+        }
+    }
+}
+
+/// 次の PR の評価は、量を宣言の順に計算してよい。その根拠は、量の式が先の量だけを指すことである。
+#[test]
+fn every_expression_points_only_at_earlier_declarations() {
+    let spec = subject().expect("題材の抜粋は誤りの無い仕様");
+
+    for (position, quantity) in spec.quantities().iter().enumerate() {
+        for reference in References::of(&quantity.expr).quantities {
+            assert!(
+                reference.index() < position,
+                "量 \"{}\" (#{position}) が、自分より後の量 \"{}\" (#{}) を指している",
+                quantity.name,
+                spec.quantities()[reference.index()].name,
+                reference.index()
+            );
+        }
+    }
+
+    // 制約・目的の項・手は、量の宣言と入り混じる。宣言の間の前後は残らないので、
+    // 指す先が、確定した仕様の中にある宣言であることを確かめる。
+    let quantities = spec.quantities().len();
+    let mut roots: Vec<(String, References)> = Vec::new();
+    for quantity in spec.quantities() {
+        roots.push((
+            format!("量 \"{}\"", quantity.name),
+            References::of(&quantity.expr),
+        ));
+    }
+    for constraint in spec.constraints() {
+        roots.push((
+            format!("制約 \"{}\"", constraint.name),
+            References::of(&constraint.holds),
+        ));
+    }
+    for term in spec.objective_terms() {
+        roots.push((
+            format!("目的の項 \"{}\"", term.name),
+            References::of(&term.value),
+        ));
+    }
+    for (owner, references) in &roots {
+        for constant in &references.constants {
+            assert!(
+                constant.index() < spec.constants().len(),
+                "{owner} が、宣言の無い定数 #{} を指している",
+                constant.index()
+            );
+        }
+        for decision in &references.decisions {
+            assert!(
+                decision.index() < spec.decisions().len(),
+                "{owner} が、宣言の無い決定変数 #{} を指している",
+                decision.index()
+            );
+        }
+        for quantity in &references.quantities {
+            assert!(
+                quantity.index() < quantities,
+                "{owner} が、宣言の無い量 #{} を指している",
+                quantity.index()
+            );
+        }
+    }
+    for declared_move in spec.moves() {
+        for write in &declared_move.writes {
+            assert!(
+                write.decision.index() < spec.decisions().len(),
+                "手 \"{}\" が、宣言の無い決定変数 #{} を書いている",
+                declared_move.name,
+                write.decision.index()
+            );
+            if let Some(movable) = write.movable {
+                assert!(
+                    movable.index() < quantities,
+                    "手 \"{}\" が、宣言の無い量 #{} を動かせる要素の絞りにしている",
+                    declared_move.name,
+                    movable.index()
+                );
+            }
+        }
+    }
 }
