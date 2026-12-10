@@ -34,6 +34,7 @@ pub enum Fault {
     /// 目的関数値を、関門の許容差の内 (相対 1e-10) だけ高く返す (差分でも、一からでも)。
     OffWithinTolerance,
     /// 差分の更新を 1 か所落とす: 作業を移すとき、移った先の機械にいる作業との相性の費用を足さない。
+    /// 差分だけ。一からの評価は正しい。
     DropsPairUpdate,
     /// 負荷の上限の不等号を逆にする: どれかの機械が上限を越えていたら、実行可能と返す。
     ReversedCapacity,
@@ -316,7 +317,7 @@ pub fn recheck(model: &Model, best: &Verified) -> [usize; JOBS] {
 }
 
 /// Debug のビルドでは、評価器が仕様と食い違うと、照合が関門より先に止める。止めた理由が照合の報告であることを確かめ、
-/// 報告を返す。関門だけが見張る Release のビルドの確かめは、同じテストの `cfg!(debug_assertions)` でない側にある。
+/// 報告を返す。
 #[track_caller]
 pub fn stopped_by_check(outcome: &Outcome<Report>) -> &Finding {
     match outcome.report().stop() {

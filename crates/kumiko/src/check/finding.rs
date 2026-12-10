@@ -6,10 +6,10 @@ use crate::spec::{AssignmentError, EvalError, Evaluation, Name, TermValue, Viola
 /// 文に挙げる、変わった要素の数の上限。残りは件数で言う。
 pub(super) const SHOWN_CHANGES: usize = 8;
 
-/// 評価器のどの口を呼んだ直後に、食い違ったか。
+/// 評価器のどの口を呼んだ直後に、一致でなかったか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Call {
-    /// 照合を始めたとき (初期解を写したとき)。
+    /// 照合を始めたとき (初期解を写したとき)。[`Check::new`](super::Check::new) が返す。
     Start,
     /// `try_move` の後 (手を当てた後)。
     TryMove,
@@ -39,15 +39,15 @@ pub struct Previous {
     pub settled: Settled,
 }
 
-/// 食い違いが出た場所。
+/// 一致でなかった場所。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Site {
-    /// 何試行目か。0 は初期解。`FullEvaluate` では、直前に終えた試行の番号 (初期解なら 0)。
+    /// 何試行目か。0 は初期解。`FullEvaluate` では、それまでに `try_move` を呼んだ回数 (初期解なら 0)。
     pub trial: u64,
     pub after: Call,
-    /// 当てている手の種類の名前。`FullEvaluate` では `None`。
+    /// 当てている手の種類の名前。`Start`・`FullEvaluate`・口の順を外したときは `None`。
     pub move_name: Option<Name>,
-    /// この呼び出しの前に終えていた、直前の試行。初めての試行では `None`。
+    /// この口の前に終えた試行。初めての試行では `None`。
     pub previous: Option<Previous>,
 }
 
@@ -117,7 +117,7 @@ impl Changes {
 pub enum Expected {
     /// `commit` の後。手を当てた後の写し。
     AfterMove,
-    /// `rollback` の後。確定の写し。
+    /// `rollback` か `full_evaluate` の後。確定の写し。
     Committed,
 }
 
@@ -155,7 +155,26 @@ pub enum Cause {
     },
 }
 
+/// 照合の口を呼んだときの、照合の状態。口の順は、この 3 つの間を動く。
+///
+/// 確定している → (`try_move` の後) → 手を当てた後 → (`commit` か `rollback` の後) → 確定している。
+/// 報告 (不一致か不明) を出すと、`Finished` になり、照合は続けられない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// 評価器は確定の状態にある。`try_move` の後と、`full_evaluate` の後の口を呼べる。
+    Committed,
+    /// 手を当てた後で、確定も取り消しもまだされていない。`commit` の後と `rollback` の後の口を呼べる。
+    Applied,
+    /// 報告を出して終わった。どの口も呼べない。
+    Finished,
+}
+
 /// 確かめられなかった理由。
+///
+/// 評価器の誤りは `WriteFailed`・`SpecEvaluation`・`NotWritten` である。ただし `SpecEvaluation` は、
+/// 仕様が評価器の写しを評価できなかったときで、仕様の誤り (評価の途中の算術の誤り) のこともある。
+/// `UnknownMoveKind` は、評価器が別の仕様から引いた手の種類を返したときで、呼び方の誤りである。
+/// `OutOfOrder` は、照合を呼ぶ側の誤りで、評価器は関係しない。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
     /// 評価器が、決定変数を割当へ写す途中で誤りを返した。
@@ -164,6 +183,11 @@ pub enum Reason {
     SpecEvaluation(EvalError),
     /// 評価器が返した手の種類が、仕様の手の宣言の外を指している。
     UnknownMoveKind { position: usize, declared: usize },
+    /// 確定の後か取り消しの後か一からの評価の後に、評価器が決定変数の表を写さなかった (確定の写しには、あった)。
+    /// 写していない決定変数を、一致とは数えない。
+    NotWritten { decision: Name },
+    /// 照合の口を、呼べない順で呼んだ。`phase` は、呼んだときの照合の状態。
+    OutOfOrder { call: Call, phase: Phase },
 }
 
 /// 判定が一致でなかった理由。
@@ -176,6 +200,13 @@ pub enum Detail {
 }
 
 /// 一致でなかった判定の報告。`Display` で、人が読む文になる。
+///
+/// [`is_mismatch`](Self::is_mismatch) は、評価器と仕様の値か状態が違ったとき。評価器の誤りである。
+/// [`is_unknown`](Self::is_unknown) は、確かめられなかったとき。一致ではなく、合格にしない。
+/// 原因は [`Reason`] が言う。評価器の誤りのこともあれば、仕様や呼び方の誤りのこともある。
+///
+/// [`Site::previous`] は、この口の前に終えた試行である。取り消しが合計を戻さない誤りは、
+/// 次に評価器と仕様の両方が実行可能とする試行で見えるので、見えた試行ではなく、この直前の試行を疑う。
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
 pub struct Finding {
@@ -184,11 +215,13 @@ pub struct Finding {
 }
 
 impl Finding {
+    /// 評価器と仕様が食い違った。
     #[must_use]
     pub fn is_mismatch(&self) -> bool {
         matches!(self.detail, Detail::Mismatch(_))
     }
 
+    /// 確かめられなかった。一致ではない。
     #[must_use]
     pub fn is_unknown(&self) -> bool {
         matches!(self.detail, Detail::Unknown(_))
@@ -205,6 +238,16 @@ impl fmt::Display for Call {
             Self::Commit => "確定の後",
             Self::Rollback => "取り消しの後",
             Self::FullEvaluate => "一からの評価の後",
+        })
+    }
+}
+
+impl fmt::Display for Phase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Committed => "確定の状態 (手を当てていない)",
+            Self::Applied => "手を当てた後 (確定も取り消しもまだ)",
+            Self::Finished => "報告を出して終わった後",
         })
     }
 }
@@ -230,6 +273,9 @@ impl fmt::Display for Previous {
 
 impl fmt::Display for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.after == Call::Start {
+            return f.write_str("初期解を写したとき");
+        }
         match self.trial {
             0 => f.write_str("初期解")?,
             trial => write!(f, "試行 {trial}")?,
@@ -338,7 +384,7 @@ impl fmt::Display for Cause {
                         "確定の後の評価器の状態が、手を当てた後の写しと違います (矢印の左が写し、右が評価器)。"
                     }
                     Expected::Committed => {
-                        "取り消しの後の評価器の状態が、確定の写しと違います (矢印の左が写し、右が評価器)。"
+                        "評価器の状態が、確定の写しと違います (矢印の左が写し、右が評価器)。"
                     }
                 })?;
                 for difference in differences {
@@ -370,6 +416,14 @@ impl fmt::Display for Reason {
             Self::UnknownMoveKind { position, declared } => write!(
                 f,
                 "評価器が返した手の種類の位置 {position} は、仕様の手の宣言 ({declared} 個) の外です。"
+            ),
+            Self::NotWritten { decision } => write!(
+                f,
+                "評価器が決定変数 \"{decision}\" の表を割当へ写しませんでした (比べる 2 つの写しの片方にしか、表がありません)。"
+            ),
+            Self::OutOfOrder { call, phase } => write!(
+                f,
+                "照合の口を呼ぶ順が違います。{call}の口は、{phase}には呼べません。try_move の後の口で手を当て、commit か rollback の後の口で終えてから、次の口を呼んでください。報告が出た後は続けられません。"
             ),
         }
     }

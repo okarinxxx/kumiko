@@ -2,7 +2,9 @@
 //! 宣言に入っていること。`movable` のある宣言では、ブロックが変わった要素の `movable` が、
 //! 手を当てる前の状態で真であること。
 
-use kumiko::check::{Call, Cause, Check, Detail};
+use std::cell::Cell;
+
+use kumiko::check::{Call, Cause, Check, Detail, Reason};
 use kumiko::name;
 use kumiko::search::{Evaluator, MoveKind, Rng, Trial};
 use kumiko::solve::Tolerance;
@@ -61,6 +63,8 @@ struct Scripted {
     color_of: [usize; THINGS],
     saved: ([usize; THINGS], [usize; THINGS]),
     kinds: [MoveKind; 2],
+    /// 真なら、色の表を写さない。
+    hides_color: Cell<bool>,
 }
 
 impl Scripted {
@@ -75,6 +79,7 @@ impl Scripted {
                 MoveKind::named(spec, MOVE).expect("宣言した手"),
                 MoveKind::named(spec, PAINT).expect("宣言した手"),
             ],
+            hides_color: Cell::new(false),
         }
     }
 
@@ -111,6 +116,9 @@ impl Evaluator for Scripted {
 
     fn write_assignment(&self, into: &mut Assignment) -> Result<(), AssignmentError> {
         into.set(&self.place, self.place_of.map(Key::new).to_vec())?;
+        if self.hides_color.get() {
+            return Ok(());
+        }
         into.set(&self.color, self.color_of.map(Key::new).to_vec())
     }
 }
@@ -246,4 +254,50 @@ fn movable_is_read_before_the_move_is_applied() {
     assert_eq!(finding.site.trial, 2);
     let previous = finding.site.previous.as_ref().expect("直前の試行");
     assert_eq!((previous.trial, previous.move_name.as_str()), (1, MOVE));
+}
+
+/// 確定か取り消しの後だけ決定変数を 1 つ写さない評価器は、その口で不明になる。比べられなかった表を、
+/// 一致とは数えず、次の試行まで遅らせない。
+#[test]
+fn a_decision_that_is_not_written_after_commit_or_rollback_is_unknown_in_that_call() {
+    for (call, commits) in [(Call::Commit, true), (Call::Rollback, false)] {
+        let (spec, mut evaluator) = start();
+        let mut check = check(&spec, &evaluator);
+        let trial = evaluator.apply(0, &[Edit::Place(0, 1)]);
+        check.after_try_move(&evaluator, trial).expect("一致");
+        evaluator.hides_color.set(true);
+        let finding = if commits {
+            evaluator.commit();
+            check.after_commit(&evaluator)
+        } else {
+            evaluator.rollback();
+            check.after_rollback(&evaluator)
+        }
+        .expect_err("写されなかった表は、確かめられない");
+        assert!(finding.is_unknown(), "{finding}");
+        assert_eq!((finding.site.trial, finding.site.after), (1, call));
+        let Detail::Unknown(Reason::NotWritten { decision }) = &finding.detail else {
+            panic!("{finding}");
+        };
+        assert_eq!(decision.as_str(), "色");
+        assert_eq!(check.matched_trials(), 0, "{call:?}: 一致と数えない");
+        assert!(finding.to_string().contains("\"色\""), "{finding}");
+    }
+}
+
+/// 一からの評価の後も同じ。写さなかった決定変数は、その口で不明になる。
+#[test]
+fn a_decision_that_is_not_written_after_a_full_evaluation_is_unknown_in_that_call() {
+    let (spec, mut evaluator) = start();
+    let mut check = check(&spec, &evaluator);
+    evaluator.hides_color.set(true);
+    let returned = evaluator.full_evaluate();
+    let finding = check
+        .after_full_evaluate(&evaluator, returned)
+        .expect_err("写されなかった表は、確かめられない");
+    assert_eq!(finding.site.after, Call::FullEvaluate);
+    assert!(
+        matches!(&finding.detail, Detail::Unknown(Reason::NotWritten { decision }) if decision.as_str() == "色"),
+        "{finding}"
+    );
 }

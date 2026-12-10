@@ -33,21 +33,19 @@ fn a_correct_evaluator_is_checked_in_every_trial_in_a_debug_build_and_never_in_a
         let stats = &report.stats;
         assert!(
             stats.trials() > 20_000,
-            "数千試行を超える: {}",
+            "試行は段の数 (20,000) を超える: {}",
             stats.trials()
         );
-        let expected = if cfg!(debug_assertions) {
-            stats.trials()
+        let (expected, shown) = if cfg!(debug_assertions) {
+            (
+                Some(stats.trials()),
+                format!("照合で一致した試行 {}", stats.trials()),
+            )
         } else {
-            0
+            (None, "照合で一致した試行 無し".to_owned())
         };
         assert_eq!(stats.checked_trials, expected, "seed {seed}");
-        assert!(
-            report
-                .to_string()
-                .contains(&format!("照合した試行 {expected} (")),
-            "{report}"
-        );
+        assert!(report.to_string().contains(&shown), "{report}");
         assert_eq!(
             outcome.best().expect("最良解").objective(),
             brute_force_optimum(&model)
@@ -55,7 +53,7 @@ fn a_correct_evaluator_is_checked_in_every_trial_in_a_debug_build_and_never_in_a
     }
 }
 
-/// 対照の変異 (差分の更新を落とす) は、一からの評価が正しい値を返すので、関門には見えない。
+/// 差分の更新を落とす変異は、一からの評価が正しい値を返すので、関門には見えない。
 /// Debug のビルドでは、照合が最初の食い違う試行で止める。
 #[test]
 fn a_mutated_evaluator_is_stopped_by_the_check_in_a_debug_build_and_passes_the_gate_alone_in_a_release_build()
@@ -86,7 +84,7 @@ fn a_mutated_evaluator_is_stopped_by_the_check_in_a_debug_build_and_passes_the_g
         assert_eq!(report.stats.trials(), finding.site.trial);
         assert_eq!(
             report.stats.checked_trials,
-            finding.site.trial - 1,
+            Some(finding.site.trial - 1),
             "前の試行は全て一致"
         );
         // 評価器は、食い違った状態のまま残る (取り消さない)。
@@ -106,7 +104,7 @@ fn a_mutated_evaluator_is_stopped_by_the_check_in_a_debug_build_and_passes_the_g
         assert_eq!(recheck(&model, best), search_model::START);
     } else {
         assert_eq!(report.end, End::Completed, "{report}");
-        assert_eq!(report.stats.checked_trials, 0);
+        assert_eq!(report.stats.checked_trials, None);
         // 関門は、評価器の一からの値 (正しい) を確かめるので、最良解は誤っていない。
         recheck(&model, best);
         assert!(best.objective() >= brute_force_optimum(&model));

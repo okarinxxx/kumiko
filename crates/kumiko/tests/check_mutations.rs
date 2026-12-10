@@ -1,22 +1,23 @@
 //! 照合は、評価器の試行を 1 つずつ仕様の全構築と比べて、関門に届かない誤りを捕まえる。
 //!
-//! 誤りは評価器にわざと入れる ([`Fault`])。対照の変異は 4 つ: 依存を 1 つ外す・制約の不等号を逆にする・
-//! 取り消しが合計を戻さない・目的の項を落とす。どれも、最良の候補だけを見る関門には見えない
-//! (一からの評価は正しい値を返すので、関門は通す)。報告に、何試行目のどの口の後か・手の種類・
-//! 両方の値・仕様で違反の制約が載ることを確かめる。
+//! 誤りは評価器にわざと入れる ([`Fault`])。変異は 4 つ: 依存を 1 つ外す・制約の不等号を逆にする・
+//! 取り消しが合計を戻さない・目的の項を落とす。最良の候補だけを見る関門に見えないのは、依存を外す変異と、
+//! 取り消しが合計を戻さない変異である (一からの評価は正しい値を返すので、関門は通す)。項を落とす変異と
+//! 不等号を逆にする変異は、一からの評価も誤る。報告に、何試行目のどの口の後か・手の種類・両方の値・
+//! 仕様で違反の制約が載ることを確かめる。
 
 mod check_support;
 mod search_model;
 mod solve_model;
 
-use check_support::{default_tolerance, drive};
+use check_support::{FULL_EVALUATE_INTERVAL, default_tolerance, drive};
 use kumiko::check::{Call, Cause, Check, Detail, Expected, Settled};
 use kumiko::search::{Evaluator, Rng, Trial};
 use kumiko::solve::Tolerance;
-use kumiko::spec::{Assignment, AssignmentError};
+use kumiko::spec::{Assignment, AssignmentError, Key, Partition};
 use search_model::{
-    CAPACITY, CAPACITY_CONSTRAINT, DECISION, Fault, JOBS, MACHINES, Model, OPEN_WEIGHT, RELOCATE,
-    SWAP, Shop, loads, model, spec_objective,
+    CAPACITY, CAPACITY_CONSTRAINT, DECISION, Fault, JOBS, Job, MACHINES, Machine, Model,
+    OPEN_WEIGHT, RELOCATE, START, SWAP, Shop, loads, model, spec_objective,
 };
 
 const MOVE_NAMES: [&str; 2] = [RELOCATE, SWAP];
@@ -24,6 +25,10 @@ const MOVE_NAMES: [&str; 2] = [RELOCATE, SWAP];
 fn start_check<'a>(model: &'a Model, shop: &Shop) -> Check<'a> {
     Check::new(&model.spec, shop, default_tolerance()).expect("初期解は写せる")
 }
+
+const TRIALS: u64 = 4_000;
+/// 不等号を逆にする変異で、走りを変える種の数。
+const SEEDS: u64 = 30;
 
 /// 評価器の間違いのない状態の全てで、一致する。
 #[test]
@@ -33,31 +38,29 @@ fn a_correct_evaluator_matches_in_thousands_of_trials() {
         for seed in [1, 2, 3] {
             let mut shop = Shop::new(&model, fault);
             let mut check = start_check(&model, &shop);
-            let driven = drive(&mut check, &mut shop, seed, 4_000, true, Shop::machine_of);
-            assert!(
-                driven.findings.is_empty(),
-                "{fault:?} seed {seed}: {}",
-                driven.findings[0].finding
-            );
-            assert_eq!(check.trials(), 4_000);
+            let driven = drive(&mut check, &mut shop, seed, TRIALS, Shop::machine_of);
+            if let Some(found) = &driven.found {
+                panic!("{fault:?} seed {seed}: {}", found.finding);
+            }
+            assert_eq!(check.trials(), TRIALS);
             assert_eq!(
                 check.matched_trials(),
-                4_000,
+                TRIALS,
                 "不一致も不明も無ければ、全ての試行が一致"
             );
             assert!(driven.commits > 100 && driven.rollbacks > 100);
-            assert_eq!(driven.full_evaluations, 80);
-            assert_eq!(driven.commits + driven.rollbacks, 4_000);
+            assert_eq!(driven.full_evaluations, TRIALS / FULL_EVALUATE_INTERVAL);
+            assert_eq!(driven.commits + driven.rollbacks, TRIALS);
             assert_eq!(
                 check.evaluations(),
-                1 + 4_000,
+                1 + TRIALS,
                 "仕様の全構築は、初期解の 1 回と、1 試行に 1 回 (確定と取り消しの後は評価しない)"
             );
         }
     }
 }
 
-/// 対照: 許容差を 0 にすると、同じ評価器が食い違う (照合の比べ方は、関門の主張の許容差と同じ式である)。
+/// 許容差を 0 にすると、同じ評価器が食い違う (照合の比べ方は、関門の主張の許容差と同じ式である)。
 #[test]
 fn the_tolerance_is_the_gates_claim_tolerance() {
     let model = model();
@@ -67,7 +70,7 @@ fn the_tolerance_is_the_gates_claim_tolerance() {
         absolute: 0.0,
     };
     let mut check = Check::new(&model.spec, &shop, strict).expect("初期解は写せる");
-    let driven = drive(&mut check, &mut shop, 1, 100, true, Shop::machine_of);
+    let driven = drive(&mut check, &mut shop, 1, 100, Shop::machine_of);
     let finding = &driven.first().finding;
     let Detail::Mismatch(Cause::Objective {
         evaluator,
@@ -85,13 +88,13 @@ fn the_tolerance_is_the_gates_claim_tolerance() {
     );
 }
 
-/// 対照の変異 1: 依存を 1 つ外す。移った先の機械の相性の費用の更新を落とす。
+/// 依存を 1 つ外す。移った先の機械の相性の費用の更新を落とす。
 #[test]
 fn a_dropped_dependency_update_is_caught_with_the_move_kind_and_both_values() {
     let model = model();
     let mut shop = Shop::new(&model, Fault::DropsPairUpdate);
     let mut check = start_check(&model, &shop);
-    let driven = drive(&mut check, &mut shop, 1, 2_000, true, Shop::machine_of);
+    let driven = drive(&mut check, &mut shop, 1, 2_000, Shop::machine_of);
     let found = driven.first();
     let finding = &found.finding;
 
@@ -133,25 +136,23 @@ fn a_dropped_dependency_update_is_caught_with_the_move_kind_and_both_values() {
     }
 }
 
-/// 対照の変異 2: 制約の不等号を逆にする。どちらの向きの食い違いも捕まる。
+/// 制約の不等号を逆にする。どちらの向きの食い違いも捕まる。報告を出した後の照合は続けられないので、
+/// 種を変えて、走りごとに最初の食い違いを集める。
 #[test]
 fn a_reversed_inequality_is_caught_in_both_directions() {
     let model = model();
-    let mut shop = Shop::new(&model, Fault::ReversedCapacity);
-    let mut check = start_check(&model, &shop);
-    let driven = drive(&mut check, &mut shop, 1, 400, false, Shop::machine_of);
-
     let mut infeasible_by_evaluator = 0;
     let mut infeasible_by_spec = 0;
-    for found in &driven.findings {
+    for seed in 1..=SEEDS {
+        let mut shop = Shop::new(&model, Fault::ReversedCapacity);
+        let mut check = start_check(&model, &shop);
+        let driven = drive(&mut check, &mut shop, seed, 400, Shop::machine_of);
+        let found = driven.first();
         let finding = &found.finding;
         let Detail::Mismatch(Cause::Feasibility { evaluator, spec }) = &finding.detail else {
-            continue;
+            panic!("seed {seed}: {finding}");
         };
-        if finding.site.after != Call::TryMove {
-            // 一からの評価の後にも、同じ向きの食い違いが出る。手を当てた後の状態は、手を当てた後の報告だけで比べる。
-            continue;
-        }
+        assert_eq!(finding.site.after, Call::TryMove, "seed {seed}: {finding}");
         let state_loads = loads(found.state);
         let over: Vec<usize> = (0..MACHINES)
             .filter(|&machine| state_loads[machine] > CAPACITY)
@@ -211,14 +212,14 @@ fn a_reversed_inequality_is_caught_in_both_directions() {
     );
 }
 
-/// 対照の変異 3: 取り消しが合計を戻さない。決定変数は戻るので、取り消しの後の照合は一致のまま、
+/// 取り消しが合計を戻さない。決定変数は戻るので、取り消しの後の照合は一致のまま、
 /// 次の試行の値が食い違う。報告は、直前の試行 (取り消した) を添える。
 #[test]
 fn a_rollback_that_does_not_restore_the_total_shows_up_in_the_next_trial_with_the_previous_one() {
     let model = model();
     let mut shop = Shop::new(&model, Fault::RollbackKeepsPairTotal);
     let mut check = start_check(&model, &shop);
-    let driven = drive(&mut check, &mut shop, 1, 2_000, true, Shop::machine_of);
+    let driven = drive(&mut check, &mut shop, 1, 2_000, Shop::machine_of);
     let found = driven.first();
     let finding = &found.finding;
 
@@ -257,13 +258,13 @@ fn a_rollback_that_does_not_restore_the_total_shows_up_in_the_next_trial_with_th
     assert!(text.contains(&expected), "{expected:?} が無い:\n{text}");
 }
 
-/// 対照の変異 4: 目的の項を落とす。
+/// 目的の項を落とす。
 #[test]
 fn a_dropped_objective_term_is_caught_with_the_per_term_spec_values() {
     let model = model();
     let mut shop = Shop::new(&model, Fault::DropsOpenTerm);
     let mut check = start_check(&model, &shop);
-    let driven = drive(&mut check, &mut shop, 1, 200, true, Shop::machine_of);
+    let driven = drive(&mut check, &mut shop, 1, 200, Shop::machine_of);
     let found = driven.first();
     let finding = &found.finding;
 
@@ -294,7 +295,7 @@ fn a_full_evaluation_that_returns_the_wrong_value_is_caught_against_the_committe
     let mut check = start_check(&model, &shop);
     let returned = shop.full_evaluate();
     let finding = check
-        .after_full_evaluate(returned)
+        .after_full_evaluate(&shop, returned)
         .expect_err("項を落とした値は、仕様と違う");
     assert_eq!(
         (finding.site.trial, finding.site.after),
@@ -313,11 +314,89 @@ fn a_full_evaluation_that_returns_the_wrong_value_is_caught_against_the_committe
             .starts_with("照合が食い違いました (初期解、一からの評価の後)。")
     );
 
-    // 対照: 正しい評価器の値は一致する。
+    // 正しい評価器の値は一致する。
     let mut right = Shop::new(&model, Fault::None);
     let mut check = start_check(&model, &right);
     let returned = right.full_evaluate();
-    check.after_full_evaluate(returned).expect("一致");
+    check.after_full_evaluate(&right, returned).expect("一致");
+}
+
+/// 一からの評価が、目的関数値は正しく返すが、決定変数を書き換える評価器 (作業 0 の機械の番号を 1 つ進める)。
+struct ScramblesOnFullEvaluate {
+    shop: Shop,
+    part: Partition<Machine, Job>,
+    scrambled: bool,
+}
+
+impl Evaluator for ScramblesOnFullEvaluate {
+    fn try_move(&mut self, rng: &mut Rng) -> Trial {
+        self.shop.try_move(rng)
+    }
+
+    fn commit(&mut self) {
+        self.shop.commit();
+    }
+
+    fn rollback(&mut self) {
+        self.shop.rollback();
+    }
+
+    fn full_evaluate(&mut self) -> Option<f64> {
+        self.scrambled = true;
+        self.shop.full_evaluate()
+    }
+
+    fn write_assignment(&self, into: &mut Assignment) -> Result<(), AssignmentError> {
+        if !self.scrambled {
+            return self.shop.write_assignment(into);
+        }
+        let mut machines = self.shop.machine_of();
+        machines[0] = (machines[0] + 1) % MACHINES;
+        into.set(&self.part, machines.map(Key::new).to_vec())
+    }
+}
+
+/// `full_evaluate` は状態を変えない。値が合っていても、決定変数が変わっていれば、その口で不一致になる。
+#[test]
+fn a_full_evaluation_that_changes_the_decisions_is_caught_even_when_its_value_is_right() {
+    let model = model();
+    let mut scrambling = ScramblesOnFullEvaluate {
+        shop: Shop::new(&model, Fault::None),
+        part: model.part.clone(),
+        scrambled: false,
+    };
+    let mut check = Check::new(&model.spec, &scrambling, default_tolerance()).expect("写せる");
+    let returned = scrambling.full_evaluate();
+    let finding = check
+        .after_full_evaluate(&scrambling, returned)
+        .expect_err("決定変数が変わった");
+    assert_eq!(
+        (finding.site.trial, finding.site.after),
+        (0, Call::FullEvaluate)
+    );
+    let Detail::Mismatch(Cause::StateDiffers {
+        expected,
+        differences,
+    }) = &finding.detail
+    else {
+        panic!("{finding}");
+    };
+    assert_eq!(*expected, Expected::Committed);
+    assert_eq!(differences.len(), 1);
+    assert_eq!(differences[0].decision.as_str(), DECISION);
+    let changes = &differences[0].changes;
+    assert_eq!(changes.total, 1);
+    let change = changes.shown[0];
+    assert_eq!(
+        (change.element, change.from, change.to),
+        (0, START[0], (START[0] + 1) % MACHINES)
+    );
+    assert!(
+        finding
+            .to_string()
+            .starts_with("照合が食い違いました (初期解、一からの評価の後)。"),
+        "{finding}"
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -382,7 +461,7 @@ fn a_state_that_differs_from_the_expected_copy_after_commit_or_rollback_is_caugh
             how,
         };
         let mut check = Check::new(&model.spec, &broken, default_tolerance()).expect("写せる");
-        let driven = drive(&mut check, &mut broken, 1, 500, true, |b: &BrokenShop| {
+        let driven = drive(&mut check, &mut broken, 1, 500, |b: &BrokenShop| {
             b.shop.machine_of()
         });
         let finding = &driven.first().finding;
@@ -417,7 +496,7 @@ fn a_correct_evaluator_matches_from_another_feasible_start_too() {
     let model = model();
     let mut shop = Shop::starting_at(&model, Fault::None, [2, 2, 1, 1, 0, 0, 2]);
     let mut check = start_check(&model, &shop);
-    let driven = drive(&mut check, &mut shop, 5, 1_000, true, Shop::machine_of);
-    assert!(driven.findings.is_empty());
+    let driven = drive(&mut check, &mut shop, 5, 1_000, Shop::machine_of);
+    assert!(driven.found.is_none());
     assert_eq!(check.matched_trials(), 1_000);
 }

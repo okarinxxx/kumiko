@@ -36,8 +36,9 @@ pub enum Stop {
     },
     /// 関門が通さなかった。その解は関門に残らない。
     Rejected(Rejection),
-    /// 照合 ([`Check`]) が、評価器の試行を仕様の全構築と比べて、不一致か不明と判定した。Debug のビルドだけで起きる。
-    /// 食い違いを見せるため、評価器は取り消さずに、その状態のまま残す。
+    /// 照合 ([`Check`]) が、評価器の試行を仕様の全構築と比べて、不一致か不明と判定した。
+    /// `debug_assertions` が有効なビルド (Debug) だけで起きる。止めたとき、評価器は手を当てた後などの状態のまま
+    /// 残る (取り消さない)。同じ評価器を、次の求解に使わない。
     Check(Box<Finding>),
 }
 
@@ -147,7 +148,7 @@ impl Ledger<'_, '_> {
         self.begin_check(evaluator)?;
         self.full_evaluations.initial = 1;
         let full = evaluator.full_evaluate();
-        self.check_full_evaluate(full)?;
+        self.check_full_evaluate(evaluator, full)?;
         let value = full.ok_or(Halt {
             trial: 0,
             reason: Stop::InfeasibleStart,
@@ -166,7 +167,6 @@ impl Ledger<'_, '_> {
         Ok(())
     }
 
-    /// `try_move` の直後の照合。Release のビルドでは何もしない。
     #[inline(always)]
     fn check_try_move<E: Evaluator>(&mut self, evaluator: &E, trial: Trial) -> Result<(), Halt> {
         match &mut self.check {
@@ -177,7 +177,6 @@ impl Ledger<'_, '_> {
         }
     }
 
-    /// `commit` の直後の照合。Release のビルドでは何もしない。
     #[inline(always)]
     fn check_commit<E: Evaluator>(&mut self, evaluator: &E) -> Result<(), Halt> {
         match &mut self.check {
@@ -186,7 +185,6 @@ impl Ledger<'_, '_> {
         }
     }
 
-    /// `rollback` の直後の照合。Release のビルドでは何もしない。
     #[inline(always)]
     fn check_rollback<E: Evaluator>(&mut self, evaluator: &E) -> Result<(), Halt> {
         match &mut self.check {
@@ -197,13 +195,16 @@ impl Ledger<'_, '_> {
         }
     }
 
-    /// `full_evaluate` の直後の照合。Release のビルドでは何もしない。
     #[inline(always)]
-    fn check_full_evaluate(&mut self, returned: Option<f64>) -> Result<(), Halt> {
+    fn check_full_evaluate<E: Evaluator>(
+        &mut self,
+        evaluator: &E,
+        returned: Option<f64>,
+    ) -> Result<(), Halt> {
         match &mut self.check {
-            Some(check) if cfg!(debug_assertions) => {
-                check.after_full_evaluate(returned).map_err(halt_on)
-            }
+            Some(check) if cfg!(debug_assertions) => check
+                .after_full_evaluate(evaluator, returned)
+                .map_err(halt_on),
             _ => Ok(()),
         }
     }
@@ -226,7 +227,7 @@ impl Ledger<'_, '_> {
             self.full_evaluations.periodic += 1;
         }
         let full = evaluator.full_evaluate();
-        self.check_full_evaluate(full)?;
+        self.check_full_evaluate(evaluator, full)?;
         let Some(full) = full else {
             return Err(Halt {
                 trial,
@@ -234,7 +235,7 @@ impl Ledger<'_, '_> {
             });
         };
         self.max_drift = self.max_drift.max(relative_difference(incremental, full));
-        // 有限でない値は、関門が食い違いとして止める。
+        // 有限でない値は、Debug のビルドでは照合が先に止める。Release のビルドでは、関門が食い違いとして止める。
         if !full.is_finite() || full < best.value {
             *best = self.submit(evaluator, full, trial)?;
         } else if candidate {
@@ -327,7 +328,6 @@ impl Ledger<'_, '_> {
     }
 }
 
-/// 照合の報告で止める。何試行目かは、報告が持つ。
 fn halt_on(finding: Box<Finding>) -> Halt {
     Halt {
         trial: finding.site.trial,
@@ -356,9 +356,15 @@ fn relative_difference(a: f64, b: f64) -> f64 {
 /// 関門が既にもっと良い解を持っているときは (前の段の求解が出したもの)、その仕様の値も下回らなければ、
 /// 一からの評価を呼ばず、関門へも出さない。
 ///
-/// Debug のビルド (`cfg!(debug_assertions)`) では、評価器の口を呼ぶたびに直後に照合 ([`Check`]) を呼び、
-/// 全ての試行を仕様の全構築と比べる。切る口は無い。不一致か不明が出たら、評価器を取り消さずに止める
-/// ([`Stop::Check`])。Release のビルドでは、照合を呼ばない。
+/// Debug のビルド (`cfg!(debug_assertions)`) では、評価器の `try_move`・`commit`・`rollback`・`full_evaluate` の
+/// 直後に照合 ([`Check`]) を呼び、評価器の状態と値を、試行ごとに仕様の全構築と比べる。切る口は無い。
+/// 有限でない値の試行は、照合の前に止まる ([`Stop::NonFiniteTrial`])。不一致か不明が出たら、評価器を取り消さずに
+/// 止める ([`Stop::Check`])。Release のビルドでは、照合を呼ばない。
+///
+/// 照合は、`try_move` の差分の値を、`Config::claim_tolerance` (既定は相対 `1e-9`・絶対 0) で仕様の値と比べる。
+/// 差分の値には、確定のたびに丸めのずれが溜まる (戻すのは `Config::resync_commits` 回の確定ごと)。正しい評価器でも、
+/// ずれが許容差を越えるか、目的関数値が 0 に近い解では、Debug の焼きなましが不一致で止まる。
+/// 当たったときは、`resync_commits` を小さくするか、`claim_tolerance` に絶対の幅を持たせる。
 pub fn anneal<E: Evaluator>(gate: &mut Gate<'_>, evaluator: &mut E, config: &Config) -> Report {
     let started = Instant::now();
     let mut moves: Vec<MoveStats> = gate
@@ -396,7 +402,7 @@ pub fn anneal<E: Evaluator>(gate: &mut Gate<'_>, evaluator: &mut E, config: &Con
             improvements: ledger.improvements,
             full_evaluations: ledger.full_evaluations,
             max_drift: ledger.max_drift,
-            checked_trials: ledger.check.as_ref().map_or(0, Check::matched_trials),
+            checked_trials: ledger.check.as_ref().map(Check::matched_trials),
             elapsed: started.elapsed(),
         },
     }

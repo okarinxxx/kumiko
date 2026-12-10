@@ -1,11 +1,11 @@
 //! 題材の評価器の全ての試行を、仕様の全構築と比べる照合 (`kumiko::check::Check`) が、不一致も不明も出さないことを確かめる。
 //!
 //! 乱歩 (実行可能な手を全て受理し、実行不能な手は取り消す) で評価器を駆動し、試行ごとに照合の口を呼ぶ。
-//! 照合は、手を当てた後・確定の後・取り消しの後の評価器の状態を、仕様の全構築と比べる。食い違いが 1 つでも出たら、
-//! 照合の報告 (何試行目のどの手で何が違ったか) をそのまま落ちる理由に出す。
+//! 照合は、手を当てた後の評価器の状態を仕様の全構築と比べ、確定の後と取り消しの後は、仕様を評価せずに、
+//! 写した決定変数の表を比べる。食い違いが 1 つでも出たら、照合の報告 (何試行目のどの手で何が違ったか) を
+//! そのまま落ちる理由に出す。
 //!
 //! 仕様の全構築は 1 試行に 1 回ある。Debug では、小さい 2 構成だけを走らせる。
-//! 手の宣言が実際の動きと食い違うと、最初の食い違いは試行 22〜109 に出た。Debug の試行の数は、その外へ取る。
 #![forbid(unsafe_code)]
 
 use std::time::Instant;
@@ -57,7 +57,7 @@ fn walk(name: &str) {
         if trial % FULL_EVALUATE_INTERVAL == 0 {
             let returned = evaluator.full_evaluate();
             check
-                .after_full_evaluate(returned)
+                .after_full_evaluate(&evaluator, returned)
                 .unwrap_or_else(|finding| {
                     panic!("{name}: 試行 {trial} の一からの評価で照合が止まりました。\n{finding}")
                 });
