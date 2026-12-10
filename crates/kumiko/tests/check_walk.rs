@@ -2,6 +2,7 @@
 //!
 //! 乱歩は、全ての試行を照合にかける。評価器にわざと入れた誤り ([`Fault`]) を、乱歩が検出する。
 //! 網羅の表は、仕様の宣言から作った行に、手を当てた後の状態を数える。足りない所は全て名指しして落とす。
+//! 制約は、違反の数が足りていても、ほかの制約と一緒にしか破れないなら、足りないと落とす (単独の違反)。
 //! 除外は理由つきで宣言し、届いた除外と仕様に無い名前の除外は誤りになる。
 
 mod search_model;
@@ -10,15 +11,15 @@ mod solve_model;
 use std::num::NonZeroU64;
 
 use kumiko::check::{
-    Call, Cause, Cell, Coverage, CoverageSet, Detail, EmptyReason, Exclusion, Requirement, Settled,
-    Shortfall, Walk, Walked,
+    Beside, Call, Cause, Cell, Coverage, CoverageSet, Detail, EmptyReason, Exclusion, Requirement,
+    Settled, Shortfall, Side, Walk, Walked,
 };
 use kumiko::name;
 use kumiko::search::{Evaluator, Rng, Trial};
 use kumiko::spec::{Assignment, AssignmentError, evaluate};
 use search_model::{
-    CAPACITY_CONSTRAINT, Fault, IDLE_CONSTRAINT, IDLE_TERM, Model, RELOCATE, SWAP, Shop, model,
-    model_with_idle_declarations,
+    CAPACITY_CONSTRAINT, Fault, IDLE_CONSTRAINT, IDLE_TERM, Model, RELOCATE, SHADOWED_CONSTRAINT,
+    SWAP, Shop, model, model_with_idle_declarations, model_with_shadowed_constraint,
 };
 
 const TRIALS: u64 = 3_000;
@@ -42,7 +43,6 @@ fn a_correct_evaluator_walks_every_trial_and_accepts_every_feasible_move() {
     let walked = walk(&model, Fault::None, SEED, TRIALS);
     let coverage = &walked.coverage;
     assert_eq!(coverage.states(), TRIALS);
-    assert_eq!(walked.matched_trials, TRIALS);
     assert_eq!(walked.commits + walked.rollbacks, TRIALS);
     assert_eq!(
         walked.full_evaluations,
@@ -57,15 +57,13 @@ fn a_correct_evaluator_walks_every_trial_and_accepts_every_feasible_move() {
     let drawn: u64 = coverage.moves().iter().map(|row| row.drawn).sum();
     assert_eq!(drawn, TRIALS);
     for row in coverage.moves() {
-        assert_eq!(
-            row.accepted, row.feasible,
-            "乱歩は、実行可能な手を全て受理する: {}",
-            row.name
-        );
         assert!(row.drawn > 0 && row.feasible > 0, "{}", row.name);
     }
-    let accepted: u64 = coverage.moves().iter().map(|row| row.accepted).sum();
-    assert_eq!(accepted, walked.commits);
+    let feasible: u64 = coverage.moves().iter().map(|row| row.feasible).sum();
+    assert_eq!(
+        feasible, walked.commits,
+        "乱歩は、実行可能な手を全て確定する"
+    );
     let names: Vec<&str> = coverage
         .moves()
         .iter()
@@ -83,7 +81,11 @@ fn the_table_equals_the_counts_of_an_independent_replay_through_the_spec() {
     let mut shop = Shop::new(&model, Fault::None);
     let mut rng = Rng::from_search_seed(SEED);
     let constraints = model.spec.constraints().len();
-    let (mut violated, mut held) = (vec![0u64; constraints], vec![0u64; constraints]);
+    let (mut violated, mut alone, mut held) = (
+        vec![0u64; constraints],
+        vec![0u64; constraints],
+        vec![0u64; constraints],
+    );
     let terms = model.spec.objective_terms().len();
     let (mut zero, mut nonzero) = (vec![0u64; terms], vec![0u64; terms]);
     let moves = model.spec.moves().len();
@@ -93,22 +95,35 @@ fn the_table_equals_the_counts_of_an_independent_replay_through_the_spec() {
         let mut assignment = Assignment::new(&model.spec);
         shop.write_assignment(&mut assignment).expect("写せる");
         let evaluation = evaluate(&model.spec, &assignment).expect("評価できる");
-        for (index, constraint) in model.spec.constraints().iter().enumerate() {
-            let broken = evaluation
-                .violations()
-                .iter()
-                .any(|violation| violation.constraint == constraint.name);
+        let broken: Vec<bool> = model
+            .spec
+            .constraints()
+            .iter()
+            .map(|constraint| {
+                evaluation
+                    .violations()
+                    .iter()
+                    .any(|violation| violation.constraint == constraint.name)
+            })
+            .collect();
+        let broken_count = broken.iter().filter(|&&broken| broken).count();
+        for (index, &broken) in broken.iter().enumerate() {
             if broken {
                 violated[index] += 1;
+                if broken_count == 1 {
+                    alone[index] += 1;
+                }
             } else {
                 held[index] += 1;
             }
         }
-        for (index, term) in evaluation.terms().iter().enumerate() {
-            if term.value == 0.0 {
-                zero[index] += 1;
-            } else {
-                nonzero[index] += 1;
+        if evaluation.is_feasible() {
+            for (index, term) in evaluation.terms().iter().enumerate() {
+                if term.value == 0.0 {
+                    zero[index] += 1;
+                } else {
+                    nonzero[index] += 1;
+                }
             }
         }
         drawn[trial.kind.position()] += 1;
@@ -121,7 +136,10 @@ fn the_table_equals_the_counts_of_an_independent_replay_through_the_spec() {
     }
     let coverage = &walked.coverage;
     for (index, row) in coverage.constraints().iter().enumerate() {
-        assert_eq!((row.violated, row.held), (violated[index], held[index]));
+        assert_eq!(
+            (row.violated, row.violated_alone, row.held),
+            (violated[index], alone[index], held[index])
+        );
         assert!(row.violated > 0 && row.held > 0, "{}", row.name);
     }
     for (index, row) in coverage.terms().iter().enumerate() {
@@ -144,10 +162,10 @@ fn the_same_seed_gives_the_same_table() {
     assert_ne!(first.coverage, other.coverage);
 }
 
-/// 対照の変異 4 つ。依存を 1 つ外す・制約の不等号を逆にする・取り消しが合計を戻さない・目的の項を落とす。
+/// わざと入れた誤り 4 つ。依存を 1 つ外す・制約の不等号を逆にする・取り消しが合計を戻さない・目的の項を落とす。
 /// 乱歩は、どれも照合の報告で止まる。
 #[test]
-fn the_walk_stops_with_a_report_for_each_of_the_four_control_mutations() {
+fn the_walk_stops_with_a_report_for_each_of_the_four_planted_faults() {
     let model = model();
     for fault in [
         Fault::DropsPairUpdate,
@@ -178,7 +196,7 @@ fn the_walk_stops_with_a_report_for_each_of_the_four_control_mutations() {
     }
 }
 
-/// 正しい評価器の乱歩は、同じ種を使う別の誤りの無い版 (差分の丸めのずれ) でも報告を出さない。
+/// 差分の丸めのずれが許容差の内に収まる評価器は、正しい評価器と同じに、乱歩が報告を出さずに通す。
 #[test]
 fn a_walk_over_a_correct_evaluator_with_rounding_noise_reports_nothing() {
     let model = model();
@@ -187,7 +205,7 @@ fn a_walk_over_a_correct_evaluator_with_rounding_noise_reports_nothing() {
     }
 }
 
-/// 一からの評価が返す値の誤りは、確定の回数が周期に達したときの口で、照合が捕まえる。
+/// 一からの評価だけが、値を 1 ずらして返す評価器。
 struct WrongFullEvaluation(Shop);
 
 impl Evaluator for WrongFullEvaluation {
@@ -212,6 +230,7 @@ impl Evaluator for WrongFullEvaluation {
     }
 }
 
+/// 一からの評価が返す値の誤りは、確定の回数が周期に達したときの口で、照合が捕まえる。
 #[test]
 fn a_wrong_full_evaluation_is_caught_when_the_commits_reach_the_period() {
     let model = model();
@@ -230,6 +249,19 @@ fn a_wrong_full_evaluation_is_caught_when_the_commits_reach_the_period() {
         finding.to_string().contains("一からの評価の後"),
         "{finding}"
     );
+}
+
+/// 3 桁ごとにコンマを入れる (表の出力と同じ書き方)。
+fn grouped(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// 乱歩が届かない宣言のあるモデルでは、足りない所を全て名指しして落とす。最初の 1 つで止めない。
@@ -260,12 +292,13 @@ fn every_cell_the_walk_never_reached_is_named_at_once() {
     );
     let text = shortfalls.to_string();
     let states = "3,000";
+    let feasible = grouped(walked.commits);
     for expected in [
         format!(
-            "制約 \"{IDLE_CONSTRAINT}\" は {states} 状態で一度も破れなかった (成立 {states})。"
+            "制約 \"{IDLE_CONSTRAINT}\" は {states} 試行で一度も破れなかった (成立 {states})。"
         ),
         format!(
-            "目的の項 \"{IDLE_TERM}\" は {states} 状態で一度も 0 以外にならなかった (0 の状態 {states})。"
+            "目的の項 \"{IDLE_TERM}\" は、実行可能な状態で一度も 0 以外にならなかった (0 だった状態 {feasible})。"
         ),
     ] {
         assert!(text.contains(&expected), "{expected:?} が無い:\n{text}");
@@ -365,6 +398,99 @@ fn an_exclusion_that_was_reached_is_a_report_that_its_reason_is_stale() {
     assert!(text.contains("機械の負荷は上限を越えない"), "{text}");
 }
 
+/// 制約 X が、いつも別の制約 Y と一緒にしか破れないとき、X の違反の数は足りていても、X の判定は試されていない。
+/// 評価器が X を全く見なくても、Y を理由に実行不能と答えて、照合は一致するからである。
+/// 合格の判定は、X の単独の違反が一度も無いことを名指しして落とす。
+#[test]
+fn a_constraint_that_breaks_only_together_with_another_is_named_for_its_missing_solo_violation() {
+    let model = model_with_shadowed_constraint();
+    // この評価器は、負荷の上限 (Y) だけを判定し、大きな負荷の上限 (X) の判定を持たない。それでも乱歩は報告を出さない。
+    let walked = walk(&model, Fault::None, SEED, TRIALS);
+    let row_of = |name: &str| {
+        walked
+            .coverage
+            .constraints()
+            .iter()
+            .find(|row| row.name.as_str() == name)
+            .expect("行がある")
+    };
+    let (shadowed, capacity) = (row_of(SHADOWED_CONSTRAINT), row_of(CAPACITY_CONSTRAINT));
+    let minimum = Requirement::new().minimum();
+    assert!(
+        shadowed.violated >= minimum && shadowed.held >= minimum,
+        "違反の数だけを見れば足りている: {shadowed:?}"
+    );
+    assert_eq!(shadowed.violated_alone, 0, "X が破れた状態では Y も破れる");
+    assert!(capacity.violated_alone >= minimum, "Y は単独でも破れる");
+
+    let shortfalls = Requirement::new()
+        .judge(&walked.coverage)
+        .expect_err("X の単独の違反が無い");
+    assert_eq!(
+        shortfalls.items(),
+        [Shortfall::Lacking {
+            cell: Cell::ConstraintViolatedAlone(name!("大きな負荷の上限")),
+            count: 0,
+            minimum,
+            beside: Some(Beside {
+                column: "違反",
+                count: shadowed.violated
+            }),
+        }]
+    );
+    let text = shortfalls.to_string();
+    let expected = format!(
+        "制約 \"{SHADOWED_CONSTRAINT}\" は 3,000 試行で、その制約だけが破れた状態が一度も無かった (違反 {})。",
+        grouped(shadowed.violated)
+    );
+    assert!(text.contains(&expected), "{expected:?} が無い:\n{text}");
+    let table = Requirement::new().table(&walked.coverage).to_string();
+    assert!(table.contains("単独の違反"), "{table}");
+    assert!(table.contains("不足 (単独の違反)"), "{table}");
+}
+
+/// 単独の違反が無い制約は、その理由を言えるなら、単独の違反だけを除外できる。違反の除外は、単独の違反も外す。
+#[test]
+fn a_solo_violation_can_be_excluded_with_a_reason() {
+    let model = model_with_shadowed_constraint();
+    let walked = walk(&model, Fault::None, SEED, TRIALS);
+    let solo = Exclusion::never_violated_alone(
+        name!("大きな負荷の上限"),
+        "負荷が 9 を越えれば 8 も越えるので、いつも「負荷の上限」も破れる",
+    )
+    .expect("理由がある");
+    Requirement::new()
+        .exclude(solo)
+        .judge(&walked.coverage)
+        .unwrap_or_else(|shortfalls| panic!("{shortfalls}"));
+
+    // 単独の違反が届いている制約の除外は、理由が古い。
+    let stale = Exclusion::never_violated_alone(name!("負荷の上限"), "理由").expect("理由がある");
+    let shortfalls = Requirement::new()
+        .exclude(stale)
+        .judge(&walked.coverage)
+        .expect_err("届いている");
+    assert!(
+        matches!(
+            shortfalls.items(),
+            [Shortfall::Lacking { .. }, Shortfall::StaleExclusion { .. }]
+        ),
+        "{shortfalls}"
+    );
+}
+
+/// 目的の項の 0 と 0 以外は、仕様で実行可能な状態だけで数える。実行不能な状態では、照合は目的関数値を比べない。
+#[test]
+fn terms_are_counted_only_in_states_the_spec_finds_feasible() {
+    let model = model();
+    let walked = walk(&model, Fault::None, SEED, 500);
+    let feasible: u64 = walked.coverage.moves().iter().map(|row| row.feasible).sum();
+    assert!(feasible < 500, "実行不能な状態もある");
+    for row in walked.coverage.terms() {
+        assert_eq!(row.zero + row.nonzero, feasible, "{}", row.name);
+    }
+}
+
 /// 仕様に無い名前の除外は誤り。
 #[test]
 fn an_exclusion_with_a_name_the_spec_does_not_declare_is_a_report() {
@@ -404,8 +530,8 @@ fn a_cell_below_the_minimum_is_named_with_its_count() {
     let walked = walk(&model, Fault::None, SEED, 40);
     let requirement = Requirement::new().with_minimum(minimum(1_000_000));
     let shortfalls = requirement.judge(&walked.coverage).expect_err("足りない");
-    // 制約 1 つ × 2、項 2 つ、手 2 つ × 2。
-    assert_eq!(shortfalls.items().len(), 2 + 2 + 4);
+    // 制約 1 つ × 3 (違反・単独の違反・成立)、項 2 つ、手 2 つ × 2 (引いた・実行可能)。
+    assert_eq!(shortfalls.items().len(), 3 + 2 + 4);
     let text = shortfalls.to_string();
     assert!(
         text.contains("最小の回数 1,000,000 に足りない"),
@@ -417,6 +543,39 @@ fn a_cell_below_the_minimum_is_named_with_its_count() {
         .with_minimum(minimum(1))
         .judge(&walked.coverage)
         .unwrap_or_else(|shortfalls| panic!("{shortfalls}"));
+}
+
+/// 一度も引かれなかった手は、「引いた」だけを名指しする。引いていないので実行可能も 0 になるのは、自明だからである。
+/// 一度も破れなかった制約も、「違反」だけを名指しし、単独の違反は名指ししない。
+#[test]
+fn a_cell_that_follows_from_a_cell_already_named_is_not_named_again() {
+    let model = model();
+    let shortfalls = Requirement::new()
+        .judge(&Coverage::new(&model.spec))
+        .expect_err("何も数えていない表");
+    let cells: Vec<&Cell> = shortfalls
+        .items()
+        .iter()
+        .map(|item| match item {
+            Shortfall::Lacking { cell, .. } => cell,
+            other => panic!("足りない所のはず: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            &Cell::ConstraintViolated(name!("負荷の上限")),
+            &Cell::ConstraintHeld(name!("負荷の上限")),
+            &Cell::TermNonzero(name!("相性の費用")),
+            &Cell::TermNonzero(name!("稼働の費用")),
+            &Cell::MoveDrawn(name!("付け替え")),
+            &Cell::MoveDrawn(name!("入れ替え")),
+        ]
+    );
+    assert!(
+        !shortfalls.to_string().contains("回引かれたが"),
+        "{shortfalls}"
+    );
 }
 
 /// 複数のデータの表を、名前で足し合わせられる。内訳も出せる。別の仕様の表は足せない。
@@ -435,6 +594,10 @@ fn tables_of_several_data_add_up_by_name_and_keep_the_breakdown() {
         assert_eq!(
             row.violated,
             first.constraints()[index].violated + second.constraints()[index].violated
+        );
+        assert_eq!(
+            row.violated_alone,
+            first.constraints()[index].violated_alone + second.constraints()[index].violated_alone
         );
         assert_eq!(
             row.held,
@@ -462,6 +625,7 @@ fn tables_of_several_data_add_up_by_name_and_keep_the_breakdown() {
         mismatch.to_string().contains("足し合わせられません"),
         "{mismatch}"
     );
+    assert_eq!(mismatch.only_in, Side::Added);
     assert_eq!(set.parts().len(), 2, "足せなかった表は残さない");
     assert_eq!(set.total().expect("表がある").states(), 800);
     let mut alone = first;

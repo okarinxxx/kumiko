@@ -277,7 +277,7 @@ impl<'a> Check<'a> {
     }
 
     /// 手を当てた後の状態 (`after_try_move` が一致で返した状態) の、仕様の評価。
-    /// 手を当てた後の状態でなければ `None`。網羅の数えが、全構築を使い回すために読む。
+    /// 手を当てた後の状態でなければ `None`。
     #[must_use]
     pub fn applied_evaluation(&self) -> Option<&Evaluation> {
         match &self.state {

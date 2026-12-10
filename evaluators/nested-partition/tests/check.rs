@@ -40,10 +40,6 @@ fn walk(name: &str) {
         "{name}: 不一致も不明も無ければ、全ての試行を最後まで照合する"
     );
     assert_eq!(
-        walked.matched_trials, TRIALS,
-        "{name}: 不一致も不明も無ければ、全ての試行が一致する"
-    );
-    assert_eq!(
         walked.evaluations,
         TRIALS + 1,
         "{name}: 仕様の全構築は、初期解の 1 回と 1 試行に 1 回"

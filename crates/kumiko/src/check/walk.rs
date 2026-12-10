@@ -8,7 +8,7 @@ use crate::spec::Spec;
 /// 乱歩の設定。
 ///
 /// 乱歩は、評価器の `try_move` を回し、実行可能なら必ず確定、実行不能なら取り消す。目的関数値は受理に使わない。
-/// だから、良い解の近くばかりを歩く焼きなましでは届かない状態 (一度も破れない制約、0 のままの目的の項) に届く。
+/// だから、良い解の近くばかりを歩く焼きなましでは届かない状態 (一度も破れない制約、0 のままの目的の項) に届きうる。
 /// 全ての試行を照合 ([`Check`]) にかけ、不一致か不明が出たら、そこで止めて報告を返す。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Walk {
@@ -42,7 +42,8 @@ impl Walk {
     ///
     /// # Errors
     ///
-    /// 照合が不一致か不明を返したとき。その試行で止める。
+    /// 初期解の写しで照合が止まったとき ([`Check::new`])。または、ある試行で照合が不一致か不明を返したとき
+    /// (その試行で止める)。
     pub fn run<E: Evaluator>(
         &self,
         spec: &Spec,
@@ -64,7 +65,6 @@ impl Walk {
             if trial.objective.is_some() {
                 evaluator.commit();
                 check.after_commit(evaluator)?;
-                coverage.record_accepted(position);
                 commits += 1;
                 since_full_evaluate += 1;
             } else {
@@ -84,7 +84,6 @@ impl Walk {
             commits,
             rollbacks,
             full_evaluations,
-            matched_trials: check.matched_trials(),
             evaluations: check.evaluations(),
         })
     }
@@ -97,8 +96,6 @@ pub struct Walked {
     pub commits: u64,
     pub rollbacks: u64,
     pub full_evaluations: u64,
-    /// 全ての口が一致のまま、確定か取り消しで終えた試行の数 ([`Check::matched_trials`])。報告が出なければ、試行の数と同じになる。
-    pub matched_trials: u64,
     /// 仕様の全構築の回数 (初期解の 1 回と、1 試行に 1 回)。
     pub evaluations: u64,
 }

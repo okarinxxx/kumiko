@@ -54,26 +54,46 @@ pub fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     result.expect("正しい宣言")
 }
 
+/// モデルの作り方。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Plain,
+    FailingQuantity,
+    IdleDeclarations,
+    ShadowedConstraint,
+}
+
 pub fn model() -> Model {
-    build(false, false)
+    build(Shape::Plain)
 }
 
 /// 機械を 3 台とも使う解で、仕様の評価が 0 での割り算の誤りを返すモデル。
 /// 割る量は制約にも目的にも入らないので、評価器からは見えない。
 pub fn model_with_failing_quantity() -> Model {
-    build(true, false)
+    build(Shape::FailingQuantity)
 }
 
 /// 乱歩が届かない宣言を 2 つ足したモデル。機械は 3 台なので「稼働する機械の数が 3 以下」は破れず、
 /// 「予備の費用」の項は常に 0 である。どちらも評価器の値を変えないので、手書きの評価器はそのまま合う。
 pub fn model_with_idle_declarations() -> Model {
-    build(false, true)
+    build(Shape::IdleDeclarations)
 }
+
+/// 制約 1 つ (「大きな負荷の上限」) が、別の制約 (「負荷の上限」) と一緒にしか破れないモデル。
+/// 負荷が 9 を越えれば 8 も越えるので、「大きな負荷の上限」が破れた状態では、いつも「負荷の上限」も破れている。
+/// 手書きの評価器は「負荷の上限」だけを見るので、そのまま合う (「大きな負荷の上限」の判定を持たない評価器と同じ)。
+pub fn model_with_shadowed_constraint() -> Model {
+    build(Shape::ShadowedConstraint)
+}
+
+pub const SHADOWED_CONSTRAINT: &str = "大きな負荷の上限";
+/// 「大きな負荷の上限」の上限。「負荷の上限」の [`CAPACITY`] より大きい。
+pub const SHADOWED_CAPACITY: i64 = 9;
 
 pub const IDLE_CONSTRAINT: &str = "稼働の上限";
 pub const IDLE_TERM: &str = "予備の費用";
 
-fn build(failing_quantity: bool, idle_declarations: bool) -> Model {
+fn build(shape: Shape) -> Model {
     let mut spec = SpecBuilder::new();
     ok(spec.key_space::<Machine>(name!("機械"), MACHINES));
     ok(spec.key_space::<Job>(name!("作業"), JOBS));
@@ -96,13 +116,19 @@ fn build(failing_quantity: bool, idle_declarations: bool) -> Model {
         name!("稼働する機械の数"),
         if_else(part.size().gt(0), 1, 0).sum_all_keys(),
     ));
-    if failing_quantity {
+    if shape == Shape::FailingQuantity {
         ok(spec.define(name!("休む機械あたりの作業"), JOBS as i64 / (3 - &open)));
     }
     ok(spec.constraint(name!("負荷の上限"), machine_load.le(CAPACITY)));
     ok(spec.objective_term(name!("相性の費用"), 1.0, machine_pairs.sum_all_keys()));
     ok(spec.objective_term(name!("稼働の費用"), OPEN_WEIGHT, open.to_real()));
-    if idle_declarations {
+    if shape == Shape::ShadowedConstraint {
+        ok(spec.constraint(
+            name!("大きな負荷の上限"),
+            machine_load.le(SHADOWED_CAPACITY),
+        ));
+    }
+    if shape == Shape::IdleDeclarations {
         ok(spec.constraint(name!("稼働の上限"), open.le(MACHINES as i64)));
         ok(spec.objective_term(name!("予備の費用"), 1.0, literal::<Scalar, f64>(0.0)));
     }

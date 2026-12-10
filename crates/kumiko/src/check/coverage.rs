@@ -9,11 +9,19 @@ pub struct ConstraintRow {
     pub name: Name,
     /// どれかのキーで違反した状態の数。
     pub violated: u64,
-    /// 全てのキーで成立した状態の数。
+    /// 違反した制約がこの 1 つだけの状態の数。`violated` の内数である。
+    ///
+    /// 照合が比べるのは、実行可能かどうかと、実行可能なときの目的関数値だけである。ほかの制約も破れた状態では、
+    /// 評価器がこの制約を見なくても、別の制約を理由に実行不能と答えて一致になる。この制約の判定が実行可能かどうかの答えを
+    /// 決める唯一の状態が、この制約だけが破れた状態である。
+    pub violated_alone: u64,
+    /// 全てのキーで成立した状態の数。ほかの制約で実行不能な状態も入る。
     pub held: u64,
 }
 
 /// 目的の項 1 つの行。値は重みを掛ける前の値で、0 かどうかは `== 0.0` で見る。
+///
+/// 数えるのは、仕様で実行可能な状態だけである。実行不能な状態では、照合は目的関数値を比べない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermRow {
     pub name: Name,
@@ -25,12 +33,10 @@ pub struct TermRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveRow {
     pub name: Name,
-    /// 引いた数。
+    /// 引いた数。評価器が申告した手の種類で数える。
     pub drawn: u64,
-    /// 手を当てた後の状態が、仕様で実行可能だった数。
+    /// 手を当てた後の状態が、仕様で実行可能だった数。乱歩は、実行可能な手を全て確定する。
     pub feasible: u64,
-    /// 確定した数。乱歩は実行可能な手を全て確定するので、`feasible` と同じになる。
-    pub accepted: u64,
 }
 
 /// 行の種類。
@@ -51,26 +57,39 @@ impl fmt::Display for RowKind {
     }
 }
 
+/// 足し合わせる 2 つの表の、片方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// 足す側の表 (引数で渡した表)。
+    Added,
+    /// 足される側の表 (すでにある表)。
+    Existing,
+}
+
+impl fmt::Display for Side {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Added => "足す側",
+            Self::Existing => "足される側",
+        })
+    }
+}
+
 /// 2 つの表の行が合わず、足し合わせられない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowMismatch {
     pub kind: RowKind,
     pub name: Name,
-    /// 真なら、足す側の表にだけある行。偽なら、足される側の表にだけある行。
-    pub only_in_added: bool,
+    /// この行がある側の表。もう片方の表には無い。
+    pub only_in: Side,
 }
 
 impl fmt::Display for RowMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let side = if self.only_in_added {
-            "足す側"
-        } else {
-            "足される側"
-        };
         write!(
             f,
-            "網羅の表を足し合わせられません。{} \"{}\" は、{side}の表にしかありません。別の仕様の表です。",
-            self.kind, self.name
+            "網羅の表を足し合わせられません。{} \"{}\" は、{}の表にしかありません。別の仕様の表です。",
+            self.kind, self.name, self.only_in
         )
     }
 }
@@ -80,14 +99,28 @@ impl std::error::Error for RowMismatch {}
 /// 網羅の表。乱歩が試した状態を、仕様の宣言ごとに数える。
 ///
 /// 行は仕様の宣言から作る (評価器の申告からは作らない)。数えるのは、照合が全構築した、手を当てた後の状態である
-/// ([`Check::applied_evaluation`](super::Check::applied_evaluation))。
+/// ([`Check::applied_evaluation`](super::Check::applied_evaluation))。照合が実際に見ている状態だけを数える。
 ///
-/// - **制約ごと。** 違反した状態の数 (どれかのキーで違反) と、成立した状態の数 (全てのキーで成立)。
-/// - **目的の項ごと。** 値が 0 の状態の数と、0 以外の状態の数。
-/// - **手の種類ごと。** 引いた数・実行可能の数・確定した数。
+/// - **制約ごと。** 違反した状態の数 (どれかのキーで違反)、単独で違反した状態の数 (違反した制約がその 1 つだけ)、
+///   成立した状態の数 (全てのキーで成立)。
+/// - **目的の項ごと。** 仕様で実行可能な状態のうち、値が 0 の数と 0 以外の数。実行不能な状態では、
+///   照合は目的関数値を比べないので、数えない。
+/// - **手の種類ごと。** 引いた数と、実行可能の数。
 ///
 /// 複数のデータ (インスタンス) の表は、行の名前で [`add`](Self::add) して足し合わせられる。
 /// 合格かどうかは、足し合わせた表を [`Requirement::judge`](super::Requirement::judge) にかけて決める。
+///
+/// # 読み方
+///
+/// - **数えるのは試行の数で、異なる状態の数ではない。** 同じ状態を何度も数えうる ([`states`](Self::states))。
+/// - **単独の違反が要る理由。** 照合が比べるのは、実行可能かどうかと、実行可能なときの目的関数値だけである。
+///   制約 X と Y が一緒に破れた状態では、評価器が X を全く見なくても、Y を理由に実行不能と答えて一致になる。
+///   評価器の X の判定が答えを決める唯一の状態は、X だけが破れた状態である。だから「違反」の数は、
+///   X が試されたことを示さない。
+/// - **「成立」には、ほかの制約で実行不能な状態も入る。** 全てのキーで成立した状態の数で、実行可能な状態の数ではない。
+/// - **手の表は、評価器が申告した手の種類で数える。** `Writes::all` の手では、照合は手の種類を確かめられない。
+/// - **境の値でだけ効く誤りは、表に出ない。** 上限との差が極めて小さい状態でだけ判定が変わる誤りは、
+///   違反と成立の数が足りていても、試されたことにならない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coverage {
     states: u64,
@@ -108,6 +141,7 @@ impl Coverage {
                 .map(|decl| ConstraintRow {
                     name: decl.name.clone(),
                     violated: 0,
+                    violated_alone: 0,
                     held: 0,
                 })
                 .collect(),
@@ -127,13 +161,12 @@ impl Coverage {
                     name: decl.name.clone(),
                     drawn: 0,
                     feasible: 0,
-                    accepted: 0,
                 })
                 .collect(),
         }
     }
 
-    /// 数えた状態の数 (手を当てた後の状態。初期解は数えない)。
+    /// 数えた試行の数 (手を当てた後の状態の数。初期解は数えない)。同じ状態を何度も数えうるので、異なる状態の数ではない。
     #[must_use]
     pub fn states(&self) -> u64 {
         self.states
@@ -172,30 +205,32 @@ impl Coverage {
             }
             violated[last] = true;
         }
+        let broken = violated.iter().filter(|&&violated| violated).count();
         for (row, violated) in self.constraints.iter_mut().zip(violated) {
             if violated {
                 row.violated += 1;
+                if broken == 1 {
+                    row.violated_alone += 1;
+                }
             } else {
                 row.held += 1;
             }
         }
-        for (row, term) in self.terms.iter_mut().zip(evaluation.terms()) {
-            if term.value == 0.0 {
-                row.zero += 1;
-            } else {
-                row.nonzero += 1;
+        let feasible = evaluation.is_feasible();
+        if feasible {
+            for (row, term) in self.terms.iter_mut().zip(evaluation.terms()) {
+                if term.value == 0.0 {
+                    row.zero += 1;
+                } else {
+                    row.nonzero += 1;
+                }
             }
         }
         let row = &mut self.moves[position];
         row.drawn += 1;
-        if evaluation.is_feasible() {
+        if feasible {
             row.feasible += 1;
         }
-    }
-
-    /// 手を確定したことを数える。
-    pub(super) fn record_accepted(&mut self, position: usize) {
-        self.moves[position].accepted += 1;
     }
 
     /// 別の表を、行の名前で足す。両方の表に、同じ名前の行が同じだけあるときだけ足せる。
@@ -227,6 +262,7 @@ impl Coverage {
                 .find(|mine| mine.name == row.name)
                 .expect("行の名前は確かめてある");
             mine.violated += row.violated;
+            mine.violated_alone += row.violated_alone;
             mine.held += row.held;
         }
         for row in &other.terms {
@@ -246,7 +282,6 @@ impl Coverage {
                 .expect("行の名前は確かめてある");
             mine.drawn += row.drawn;
             mine.feasible += row.feasible;
-            mine.accepted += row.accepted;
         }
         Ok(())
     }
@@ -274,7 +309,7 @@ fn check_rows<'a>(
         return Err(RowMismatch {
             kind,
             name: name.clone(),
-            only_in_added: true,
+            only_in: Side::Added,
         });
     }
     let theirs: HashSet<&Name> = other.collect();
@@ -282,7 +317,7 @@ fn check_rows<'a>(
         return Err(RowMismatch {
             kind,
             name: name.clone(),
-            only_in_added: false,
+            only_in: Side::Existing,
         });
     }
     Ok(())
@@ -301,7 +336,8 @@ pub(super) fn grouped(value: u64) -> String {
     out
 }
 
-/// 表示の幅。全角の文字は 2、半角は 1 と数える。
+/// 表示の幅の近似。UTF-8 で 2 バイト以上の文字を 2、1 バイトの文字を 1 と数える。
+/// 全角でない 2 バイト以上の文字 (アクセント付きの文字など) も 2 と数えるので、そうした文字では幅がずれる。
 pub(super) fn width(text: &str) -> usize {
     text.chars()
         .map(|c| if c.len_utf8() > 1 { 2 } else { 1 })
@@ -356,7 +392,7 @@ pub(super) fn write_table(
 
 impl fmt::Display for Coverage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "網羅の表 (手を当てた後の状態 {})", grouped(self.states))?;
+        writeln!(f, "網羅の表 (試行 {})", grouped(self.states))?;
         write_sections(f, self, &|_, _| None)
     }
 }
@@ -380,17 +416,31 @@ pub(super) fn write_sections(
             with_note(
                 RowKind::Constraint,
                 &row.name,
-                vec![grouped(row.violated), grouped(row.held)],
+                vec![
+                    grouped(row.violated),
+                    grouped(row.violated_alone),
+                    grouped(row.held),
+                ],
             )
         })
         .collect();
     write_table(
         f,
-        &["名前".into(), "違反".into(), "成立".into(), String::new()],
+        &[
+            "名前".into(),
+            "違反".into(),
+            "単独の違反".into(),
+            "成立".into(),
+            String::new(),
+        ],
         &rows,
         true,
     )?;
-    writeln!(f, "目的の項 ({}):", coverage.terms.len())?;
+    writeln!(
+        f,
+        "目的の項 ({}。実行可能な状態だけを数える):",
+        coverage.terms.len()
+    )?;
     let rows: Vec<Vec<String>> = coverage
         .terms
         .iter()
@@ -416,11 +466,7 @@ pub(super) fn write_sections(
             with_note(
                 RowKind::Move,
                 &row.name,
-                vec![
-                    grouped(row.drawn),
-                    grouped(row.feasible),
-                    grouped(row.accepted),
-                ],
+                vec![grouped(row.drawn), grouped(row.feasible)],
             )
         })
         .collect();
@@ -430,7 +476,6 @@ pub(super) fn write_sections(
             "名前".into(),
             "引いた".into(),
             "実行可能".into(),
-            "確定".into(),
             String::new(),
         ],
         &rows,
@@ -500,22 +545,23 @@ impl CoverageSet {
             row
         };
         writeln!(f, "データごとの内訳")?;
-        let mut states = vec!["手を当てた後の状態".to_owned()];
+        let mut states = vec!["試行".to_owned()];
         states.extend(self.parts.iter().map(|(_, part)| grouped(part.states)));
         write_table(f, &header, &[states], false)?;
-        writeln!(f, "制約 (違反/成立):")?;
+        writeln!(f, "制約 (違反/単独の違反/成立):")?;
         let rows: Vec<Vec<String>> = total
             .constraints
             .iter()
             .map(|row| {
                 row_of(&row.name, &|part| {
-                    part.constraint(&row.name)
-                        .map_or_else(String::new, |mine| pair(mine.violated, mine.held))
+                    part.constraint(&row.name).map_or_else(String::new, |mine| {
+                        triple(mine.violated, mine.violated_alone, mine.held)
+                    })
                 })
             })
             .collect();
         write_table(f, &header, &rows, false)?;
-        writeln!(f, "目的の項 (0/0 以外):")?;
+        writeln!(f, "目的の項 (0/0 以外。実行可能な状態だけ):")?;
         let rows: Vec<Vec<String>> = total
             .terms
             .iter()
@@ -527,15 +573,14 @@ impl CoverageSet {
             })
             .collect();
         write_table(f, &header, &rows, false)?;
-        writeln!(f, "手 (引いた/実行可能/確定):")?;
+        writeln!(f, "手 (引いた/実行可能):")?;
         let rows: Vec<Vec<String>> = total
             .moves
             .iter()
             .map(|row| {
                 row_of(&row.name, &|part| {
-                    part.mv(&row.name).map_or_else(String::new, |mine| {
-                        triple(mine.drawn, mine.feasible, mine.accepted)
-                    })
+                    part.mv(&row.name)
+                        .map_or_else(String::new, |mine| pair(mine.drawn, mine.feasible))
                 })
             })
             .collect();

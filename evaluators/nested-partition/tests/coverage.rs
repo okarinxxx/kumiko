@@ -30,17 +30,21 @@ const fn trials(release: u64) -> u64 {
     }
 }
 
-/// 網羅のデータと、Release の試行の数。数が多いのは、引く確率の低い手 (VP を解消する手) が通る状態を集めるデータである。
+/// 網羅のデータと、Release の試行の数。3,000 より多いのは、次のデータである。
+///
+/// - 引く確率の低い手 (VP を解消する手) が通る状態を集めるデータ (`one_order`・`two_orders`)。
+/// - 狙った制約だけが破れた状態 (表の「単独の違反」) が少ないデータ (`defray_rows_cut`・`order_width_cap`・
+///   `furnace_rows_cut`・`hot_width_cap`)。3,000 試行では、最小の回数 10 を僅かに越えるか、越えない。
 const COVERAGE_DATA: [(&str, u64); 12] = [
-    ("defray_rows_cut", 3_000),
+    ("defray_rows_cut", 9_000),
     ("defray_weight_cap", 3_000),
-    ("order_width_cap", 3_000),
+    ("order_width_cap", 9_000),
     ("order_weight_cap", 3_000),
     ("usplen_rows_cut", 3_000),
-    ("furnace_rows_cut", 3_000),
+    ("furnace_rows_cut", 9_000),
     ("furnace_length_cap", 3_000),
     ("furnace_weight_cap", 3_000),
-    ("hot_width_cap", 3_000),
+    ("hot_width_cap", 9_000),
     ("slab_conflicts", 3_000),
     ("one_order", 12_000),
     ("two_orders", 6_000),
@@ -101,6 +105,7 @@ fn walk_all(data: &[Dataset]) -> CoverageSet {
 
 /// 仕様の宣言から言える、乱歩が届かないマス。
 fn requirement() -> Requirement {
+    const NESTING: &str = "SP の注文の集合は、その SP を持つ USP の注文の集合に含まれ、USP の注文の集合は、その USP を持つスラブの注文の集合に含まれる";
     let usp_has_orders = Exclusion::never_violated(
         name!("usp_has_orders"),
         "USP が生きるには生きた SP が、SP が生きるには生きた VP が要り、生きた VP は注文を持つ。\
@@ -108,7 +113,24 @@ fn requirement() -> Requirement {
          代表の注文 (重力が最大の注文) が必ずある",
     )
     .expect("理由がある");
-    Requirement::new().exclude(usp_has_orders)
+    let sp_alloys = Exclusion::never_violated_alone(
+        name!("sp_alloys_at_most_two"),
+        &format!(
+            "{NESTING}。SP の合金が 3 種類以上なら、USP も 3 種類以上で、usp_alloys_at_most_two も必ず破れる"
+        ),
+    )
+    .expect("理由がある");
+    let usp_alloys = Exclusion::never_violated_alone(
+        name!("usp_alloys_at_most_two"),
+        &format!(
+            "{NESTING}。USP の合金が 3 種類以上なら、スラブも 3 種類以上で、slab_alloys_at_most_two も必ず破れる"
+        ),
+    )
+    .expect("理由がある");
+    Requirement::new()
+        .exclude(usp_has_orders)
+        .exclude(sp_alloys)
+        .exclude(usp_alloys)
 }
 
 /// 網羅のデータの組で、合格の条件を満たす。
@@ -133,8 +155,11 @@ fn g3_the_coverage_data_together_satisfy_the_requirement() {
     }
 }
 
-/// 生成器のままの構成だけでは、一度も破れない制約が残り、網羅が足りないと落ちる。
-/// 名指しされる制約は 10 本で、どれもデータの値が破れる状態を作らない (宣言の順)。
+/// 生成器のままの構成だけでは、網羅が足りないと落ちる。名指しされる制約は宣言の順に 12 本ある。
+///
+/// - 一度も破れない制約が 10 本。`usp_has_orders` は構造上破れない (除外の対象)。残り 9 本は、データの値が破れる状態を作らない。
+/// - 破れても、その制約だけが破れた状態の無い制約が 2 本。`sp_alloys_at_most_two` と `usp_alloys_at_most_two` は、
+///   構造上、単独では破れない (除外の対象)。
 #[test]
 fn g3_the_generator_data_alone_fail_naming_the_constraints_never_broken() {
     const NEVER_BROKEN: [&str; 10] = [
@@ -149,6 +174,7 @@ fn g3_the_generator_data_alone_fail_naming_the_constraints_never_broken() {
         "slab_width_in_order_range",
         "slab_weight_within_furnace",
     ];
+    const NEVER_ALONE: [&str; 2] = ["sp_alloys_at_most_two", "usp_alloys_at_most_two"];
     let data: Vec<Dataset> = GENERATOR_DATA
         .iter()
         .map(|&name| {
@@ -161,25 +187,41 @@ fn g3_the_generator_data_alone_fail_naming_the_constraints_never_broken() {
     let shortfalls = Requirement::new()
         .judge(total)
         .expect_err("生成器のままの構成だけでは、網羅が足りない");
-    let never_violated: Vec<&str> = shortfalls
-        .items()
-        .iter()
-        .filter_map(|item| match item {
-            Shortfall::Lacking {
-                cell: Cell::ConstraintViolated(name),
-                count: 0,
-                ..
-            } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
+    let named = |wanted: fn(&Cell) -> Option<&str>| -> Vec<&str> {
+        shortfalls
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Shortfall::Lacking { cell, count: 0, .. } => wanted(cell),
+                _ => None,
+            })
+            .collect()
+    };
+    let never_violated = named(|cell| match cell {
+        Cell::ConstraintViolated(name) => Some(name.as_str()),
+        _ => None,
+    });
     assert_eq!(
         never_violated, NEVER_BROKEN,
         "一度も破れなかった制約が違います:\n{shortfalls}"
     );
+    let never_alone = named(|cell| match cell {
+        Cell::ConstraintViolatedAlone(name) => Some(name.as_str()),
+        _ => None,
+    });
+    assert_eq!(
+        never_alone, NEVER_ALONE,
+        "単独では破れなかった制約が違います:\n{shortfalls}"
+    );
     let text = shortfalls.to_string();
     for name in NEVER_BROKEN {
-        let expected = format!("制約 \"{name}\" は 3,600 状態で一度も破れなかった (成立 3,600)。");
+        let expected = format!("制約 \"{name}\" は 3,600 試行で一度も破れなかった (成立 3,600)。");
+        assert!(text.contains(&expected), "{expected:?} が無い:\n{text}");
+    }
+    for name in NEVER_ALONE {
+        let expected = format!(
+            "制約 \"{name}\" は 3,600 試行で、その制約だけが破れた状態が一度も無かった (違反 "
+        );
         assert!(text.contains(&expected), "{expected:?} が無い:\n{text}");
     }
     assert!(
