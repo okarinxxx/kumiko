@@ -294,6 +294,16 @@ impl<D: Domain, V: Value, R: Role> Expr<D, V, R> {
     {
         self.unary(UnaryOp::Floor)
     }
+
+    /// 平方根。実数の式だけ。結果も実数。値無しは値無し。
+    ///
+    /// 負の値は評価の誤り ([`Fault::SqrtOfNegative`](super::Fault::SqrtOfNegative))。`-0.0` の平方根は `-0.0`。
+    pub fn sqrt(&self) -> Expr<D, V>
+    where
+        V: Plain<Base = f64>,
+    {
+        self.unary(UnaryOp::Sqrt)
+    }
 }
 
 impl<D: Domain, T: Base, R: Role> Expr<D, Option<T>, R> {

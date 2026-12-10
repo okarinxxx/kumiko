@@ -37,6 +37,7 @@ fn skeleton(node: &Node) -> Skeleton<'_> {
             | UnaryOp::ToInt
             | UnaryOp::Ceil
             | UnaryOp::Floor
+            | UnaryOp::Sqrt
             | UnaryOp::HasValue
             | UnaryOp::Size
             | UnaryOp::First => Skeleton::Leaf,

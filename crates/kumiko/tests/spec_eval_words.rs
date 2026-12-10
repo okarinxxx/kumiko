@@ -65,7 +65,7 @@ macro_rules! words {
 
 words! {
     LiteralInt, LiteralReal, LiteralBool, LiteralKey, Constant, Decision, Quantity,
-    Negate, Not, ToReal, ToInt, Ceil, Floor, HasValue, Size, First,
+    Negate, Not, ToReal, ToInt, Ceil, Floor, Sqrt, HasValue, Size, First,
     Add, Subtract, Multiply, Divide,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     And, Or, Max, Min, ValueOr, If, Lookup, MatrixLookup,
@@ -111,6 +111,7 @@ fn collect_words(node: &Node, words: &mut BTreeSet<Word>) {
                 UnaryOp::HasValue => Word::HasValue,
                 UnaryOp::Size => Word::Size,
                 UnaryOp::First => Word::First,
+                UnaryOp::Sqrt => Word::Sqrt,
             }
         }
         Op::Binary(op, lhs, rhs) => {
@@ -438,6 +439,29 @@ mod cases {
                 );
             },
         )
+    }
+
+    pub fn square_roots() -> Case {
+        let mut spec = builder();
+        let real = ok(spec.constant_table::<Cell, f64>(name!("実数"), vec![4.0, 2.25, 2.0, -0.0]));
+        let maybe_real = ok(spec.constant_table::<Cell, Option<f64>>(
+            name!("値無しのある実数"),
+            vec![Some(9.0), None, Some(0.0), Some(0.25)],
+        ));
+        let root = ok(spec.define(name!("平方根"), real.sqrt()));
+        let maybe_root = ok(spec.define(name!("値無しの平方根"), maybe_real.sqrt()));
+        Case::new(spec, &[Word::Sqrt], move |spec| {
+            let ev = run(spec);
+            // IEEE 754 の平方根は正しく丸める。√2 は 1.4142135623730951、√(-0.0) は -0.0。
+            assert_eq!(
+                bits(ev.get(&root).unwrap()),
+                bits(vec![2.0, 1.5, std::f64::consts::SQRT_2, -0.0])
+            );
+            assert_eq!(
+                optional_bits(ev.get(&maybe_root).unwrap()),
+                optional_bits(vec![Some(3.0), None, Some(0.0), Some(0.5)])
+            );
+        })
     }
 
     pub fn comparisons() -> Case {
@@ -1197,6 +1221,7 @@ cases!(
     integer_arithmetic,
     real_arithmetic,
     conversions_and_rounding,
+    square_roots,
     comparisons,
     kleene_logic,
     binary_max_and_min,

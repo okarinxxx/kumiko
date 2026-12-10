@@ -212,6 +212,8 @@ pub enum UnaryOp {
     Size,
     /// 集合の最小の要素。空なら値無し。
     First,
+    /// 実数の平方根。負の値は評価の誤り。
+    Sqrt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -115,6 +115,10 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
         name!("丸めた整数"),
         mean_load.ceil().min(mean_load.floor()).to_int(),
     )?;
+    spec.define(
+        name!("負荷の根"),
+        (&mean_load + 1.0).sqrt() * mean_load.sqrt(),
+    )?;
     spec.define(name!("値無しのある実数"), first_load.to_real().max(1.5))?;
     spec.define(name!("読み替えた負荷"), first_load.value_or(0))?;
     spec.define(name!("先頭がある"), first_load.has_value())?;
@@ -181,7 +185,7 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
 }
 
 /// 量の行。`spec_with_every_word` の宣言の順である。
-const EVERY_WORD_QUANTITIES: [&str; 38] = [
+const EVERY_WORD_QUANTITIES: [&str; 39] = [
     "作業数[機械]: 整数 = |割当[機械]|",
     "先頭の作業[機械]: 作業? = 先頭(割当[機械])",
     "先頭の負荷[機械]: 整数? = 負荷[先頭の作業[機械]]",
@@ -198,6 +202,7 @@ const EVERY_WORD_QUANTITIES: [&str; 38] = [
     "値無しのある枝[機械]: 整数? = (作業数[機械] > 1 ならば 先頭の負荷[機械]、他は 0)",
     "負荷の半分[機械]: 実数 = 0.5 × 実数(機械の負荷[機械])",
     "丸めた整数[機械]: 整数 = 整数(min(⌈負荷の半分[機械]⌉, ⌊負荷の半分[機械]⌋))",
+    "負荷の根[機械]: 実数 = √(負荷の半分[機械] + 1.0) × √負荷の半分[機械]",
     "値無しのある実数[機械]: 実数? = max(実数(先頭の負荷[機械]), 1.5)",
     "読み替えた負荷[機械]: 整数 = 無ければ(先頭の負荷[機械], 0)",
     "先頭がある[機械]: 真偽 = 有値(先頭の負荷[機械])",

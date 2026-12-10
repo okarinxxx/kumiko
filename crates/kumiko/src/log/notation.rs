@@ -21,6 +21,7 @@ pub(crate) enum Notation {
     ToInt,
     Ceil,
     Floor,
+    Sqrt,
     HasValue,
     Size,
     First,
@@ -75,6 +76,9 @@ impl Notation {
             Self::ToInt => "整数(x): 実数を 0 の方向へ切り捨てて整数にする。値無しなら値無し",
             Self::Ceil => "⌈x⌉: 切り上げ。値無しなら値無し",
             Self::Floor => "⌊x⌋: 切り捨て (負の無限大の方向)。値無しなら値無し",
+            Self::Sqrt => {
+                "√x: 平方根。直後の項 1 つだけに掛かる。値無しなら値無し。x が負なら評価の誤り"
+            }
             Self::HasValue => "有値(x): x が値無しでなければ真",
             Self::Size => "|S|: 集合 S の要素数",
             Self::First => "先頭(S): 集合 S の最小の要素。空なら値無し",
