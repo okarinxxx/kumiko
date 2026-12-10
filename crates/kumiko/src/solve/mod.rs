@@ -87,6 +87,7 @@ use std::time::{Duration, Instant};
 
 pub use budget::Budget;
 pub use gate::{Gate, Mismatch, Rejection, Tolerance, Verdict, Verified};
+pub(crate) use gate::{SHOWN_VIOLATIONS, write_violations};
 pub use log::{BestUpdate, GateLog, Rejected};
 
 use crate::spec::Spec;

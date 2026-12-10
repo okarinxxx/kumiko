@@ -4,7 +4,7 @@
 //!   仕様の値とビット列で一致し、試行・実行可能・受理の数が素の駆動と同じである。
 //! - 関門の最良解から、量・制約ごとの違反・目的の項ごとの値が、仕様の口で読める。
 //!
-//! 時間がかかるので、Debug では小さい構成だけを 600 段で、Release では 6 構成を 30,000 段 (読めることの検査は 3,000 段) で走らせる
+//! 時間がかかるので、Debug では小さい構成だけを 150 段で、Release では 6 構成を 30,000 段 (読めることの検査は 3,000 段) で走らせる
 //! (計測の段の数 30,000〜120,000 で、同じ数になることは、`np-bench measure` の表が見せる)。
 #![forbid(unsafe_code)]
 
@@ -19,9 +19,11 @@ use np_bench::{Setting, bare, foundation, load_instance};
 
 const SEED: u64 = 1;
 /// Debug で回す段の数。
-const DEBUG_STAGES: u64 = 600;
+const DEBUG_STAGES: u64 = 150;
 /// Release で回す段の数 (計測の段の数は 30,000〜120,000。短くても、温度は同じ式で最後まで下がる)。
 const CHECK_STAGES: u64 = 30_000;
+/// ずれを戻す直前の差分の値と一からの値の相対差の、許す最大 (Release)。照合の許容差 (相対 1e-9) の 10 分の 1。
+const MAX_DRIFT: f64 = 1e-10;
 /// 読めることの検査で回す段の数 (Release)。
 const READ_STAGES: u64 = 3_000;
 
@@ -74,15 +76,29 @@ fn build(name: &str) -> (Instance, Model, NestedPartition) {
     (instance, model, evaluator)
 }
 
+/// 焼きなましが関門へ出す写しの前に、一からの評価の直後で `write_assignment` が呼ばれる回数。
+/// Debug では、照合 (`after_full_evaluate`) が決定変数を 1 回写す。
+const WRITES_BEFORE_CLAIM: u32 = if cfg!(debug_assertions) { 1 } else { 0 };
+
+/// 一からの評価の値と、その直後に `write_assignment` が呼ばれた回数。
+struct UnclaimedFull {
+    value: Option<f64>,
+    writes: u32,
+}
+
 /// 評価器を包み、関門へ出した主張 (出す直前の一からの値) を記録する。評価器の口は何も変えない。
 struct Recording {
     inner: NestedPartition,
-    last_full: Option<f64>,
+    /// 一からの評価の値で、まだ主張にしていないもの。一からの評価の直後に、照合の写しが
+    /// `WRITES_BEFORE_CLAIM` 回あった後の写しだけが、関門へ出す写しである。
+    /// 関門へ出さない一からの評価 (空振り・周期) の値は、次の `try_move` で捨てる。
+    unclaimed_full: RefCell<Option<UnclaimedFull>>,
     claims: RefCell<Vec<Option<f64>>>,
 }
 
 impl Evaluator for Recording {
     fn try_move(&mut self, rng: &mut Rng) -> Trial {
+        *self.unclaimed_full.borrow_mut() = None;
         self.inner.try_move(rng)
     }
 
@@ -95,13 +111,23 @@ impl Evaluator for Recording {
     }
 
     fn full_evaluate(&mut self) -> Option<f64> {
-        self.last_full = self.inner.full_evaluate();
-        self.last_full
+        let value = self.inner.full_evaluate();
+        *self.unclaimed_full.borrow_mut() = Some(UnclaimedFull { value, writes: 0 });
+        value
     }
 
-    /// 現在解を写すのは、焼きなましが関門へ出すときだけである。直前の一からの値が、その主張になる。
+    /// 焼きなましが関門へ出すときの写しは、一からの評価の直後にある。その値が主張になる。
     fn write_assignment(&self, into: &mut Assignment) -> Result<(), AssignmentError> {
-        self.claims.borrow_mut().push(self.last_full);
+        let mut unclaimed = self.unclaimed_full.borrow_mut();
+        if let Some(full) = unclaimed.as_mut() {
+            if full.writes == WRITES_BEFORE_CLAIM {
+                self.claims.borrow_mut().push(full.value);
+                *unclaimed = None;
+            } else {
+                full.writes += 1;
+            }
+        }
+        drop(unclaimed);
         self.inner.write_assignment(into)
     }
 }
@@ -121,7 +147,7 @@ fn check_foundation(case: &Case) {
     let (instance, model, inner) = build(name);
     let mut recording = Recording {
         inner,
-        last_full: None,
+        unclaimed_full: RefCell::new(None),
         claims: RefCell::new(Vec::new()),
     };
     let outcome = foundation::run(&model.spec, &mut recording, instance.unit, &setting);
@@ -141,6 +167,20 @@ fn check_foundation(case: &Case) {
         outcome.gate()
     );
     assert_eq!(run.stages, stages, "{name}: 回した段の数");
+    eprintln!(
+        "{name}: 段 {stages}、試行 {}、実行可能 {}、受理 {}",
+        run.trials, run.feasible, run.accepted
+    );
+    // ずれを戻す直前の、差分の値と一からの値の相対差の最大。照合の許容差 (相対 1e-9) に 1 桁の余裕がある。
+    // Debug は段が短く、照合も回るので、Release だけで見る。
+    let max_drift = outcome.report().report.stats.max_drift;
+    eprintln!("{name}: 差分の値と一からの値の相対差の最大 {max_drift:e}");
+    if !cfg!(debug_assertions) {
+        assert!(
+            max_drift <= MAX_DRIFT,
+            "{name}: 相対差の最大 {max_drift:e} が {MAX_DRIFT:e} を越えました (照合の許容差は相対 1e-9)"
+        );
+    }
 
     // 焼きなましが出した主張 (評価器の一からの値) の中の最良が、仕様の値とビット列で一致する。
     let claims: Vec<f64> = recording

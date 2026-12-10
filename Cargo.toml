@@ -8,3 +8,6 @@ rust-version = "1.95"
 
 [profile.release]
 codegen-units = 1
+
+[profile.dev.package.kumiko]
+opt-level = 2
