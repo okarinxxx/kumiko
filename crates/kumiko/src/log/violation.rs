@@ -222,7 +222,10 @@ fn compare_detail(
         (Val::Real(lhs), Val::Real(rhs)) => Some(lhs - rhs)
             .filter(|value| value.is_finite())
             .map(real_text),
-        _ => None,
+        (
+            Val::Absent | Val::Int(_) | Val::Real(_) | Val::Bool(_) | Val::Key(_) | Val::Set(_),
+            _,
+        ) => None,
     };
     let mut text = format!(
         " (左辺 {}、右辺 {}",

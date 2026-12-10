@@ -2,10 +2,12 @@
 
 use crate::spec::Spec;
 use crate::spec::evaluate::value::Val;
-use crate::spec::vocabulary::{BaseType, DomainType, KeyType, PlainType, ValueType};
+use crate::spec::vocabulary::{
+    BaseType, ConstantId, DecisionId, DomainType, KeyType, PlainType, QuantityId, ValueType,
+};
 
 /// 宣言の無いキー空間を指す文字。確定した仕様では出ない。
-const UNDECLARED: &str = "「宣言なし」";
+pub(super) const UNDECLARED: &str = "「宣言なし」";
 
 /// 集合の値を出すときの、並べる要素の上限。超えた分は個数にする。
 const SET_SHOWN: usize = 16;
@@ -17,6 +19,28 @@ pub(super) fn name_text(name: &str) -> String {
     } else {
         format!("「{name}」")
     }
+}
+
+/// 宣言の名前。位置が仕様に無ければ、宣言の無い印 (確定した仕様では出ない)。
+pub(super) fn constant_name(spec: &Spec, id: ConstantId) -> String {
+    spec.constants().get(id.index()).map_or_else(
+        || UNDECLARED.to_owned(),
+        |decl| name_text(decl.name.as_str()),
+    )
+}
+
+pub(super) fn decision_name(spec: &Spec, id: DecisionId) -> String {
+    spec.decisions().get(id.index()).map_or_else(
+        || UNDECLARED.to_owned(),
+        |decl| name_text(decl.name.as_str()),
+    )
+}
+
+pub(super) fn quantity_name(spec: &Spec, id: QuantityId) -> String {
+    spec.quantities().get(id.index()).map_or_else(
+        || UNDECLARED.to_owned(),
+        |decl| name_text(decl.name.as_str()),
+    )
 }
 
 pub(super) fn space_name(spec: &Spec, key: KeyType) -> String {

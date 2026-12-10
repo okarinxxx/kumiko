@@ -6,12 +6,12 @@
 use std::collections::BTreeSet;
 
 use super::notation::Notation;
-use super::show::{key_text, name_text, real_text, space_name};
+use super::show::{constant_name, decision_name, key_text, quantity_name, real_text, space_name};
 use crate::spec::ConstantData;
 use crate::spec::Spec;
 use crate::spec::vocabulary::{
-    AggregateOp, Atom, BinaryOp, Comparison, ConstantId, DomainType, KeyType, MatchCondition,
-    MatchTest, Node, Op, SelectedValues, Selection, UnaryOp,
+    AggregateOp, Atom, BinaryOp, Comparison, DomainType, KeyType, MatchCondition, MatchTest, Node,
+    Op, SelectedValues, Selection, UnaryOp,
 };
 
 /// 式の優先の順。後ろの変種ほど強く結びつく。
@@ -52,8 +52,6 @@ impl Rendered {
         }
     }
 }
-
-const NO_NAME: &str = "「宣言なし」";
 
 fn symbol(comparison: Comparison) -> &'static str {
     match comparison {
@@ -137,13 +135,6 @@ impl<'s> Renderer<'s> {
         name
     }
 
-    fn constant_name(&self, id: ConstantId) -> String {
-        self.spec
-            .constants()
-            .get(id.index())
-            .map_or_else(|| NO_NAME.to_owned(), |decl| name_text(decl.name.as_str()))
-    }
-
     fn indexed(&mut self, name: String, domain: DomainType, at: &Rendered) -> Rendered {
         match domain {
             DomainType::Scalar => Rendered::atom(name),
@@ -158,23 +149,15 @@ impl<'s> Renderer<'s> {
         match &node.op {
             Op::Literal(atom) => self.literal(*atom, node),
             Op::Constant(id) => {
-                let name = self.constant_name(*id);
+                let name = constant_name(self.spec, *id);
                 self.indexed(name, node.domain, at)
             }
             Op::Decision(id) => {
-                let name = self
-                    .spec
-                    .decisions()
-                    .get(id.index())
-                    .map_or_else(|| NO_NAME.to_owned(), |decl| name_text(decl.name.as_str()));
+                let name = decision_name(self.spec, *id);
                 self.indexed(name, node.domain, at)
             }
             Op::Quantity(id) => {
-                let name = self
-                    .spec
-                    .quantities()
-                    .get(id.index())
-                    .map_or_else(|| NO_NAME.to_owned(), |decl| name_text(decl.name.as_str()));
+                let name = quantity_name(self.spec, *id);
                 self.indexed(name, node.domain, at)
             }
             Op::Unary(op, operand) => self.unary(*op, operand, at),
@@ -207,7 +190,7 @@ impl<'s> Renderer<'s> {
                 let column = self.render(column, at);
                 Rendered::atom(format!(
                     "{}[{}][{}]",
-                    self.constant_name(*matrix),
+                    constant_name(self.spec, *matrix),
                     row.text,
                     column.text
                 ))
@@ -228,17 +211,13 @@ impl<'s> Renderer<'s> {
                 self.scope.pop();
                 Rendered::atom(format!(
                     "Σ{{ {}[{first}][{second}] : {first} < {second}、{first}, {second} ∈ {} }}",
-                    self.constant_name(*costs),
+                    constant_name(self.spec, *costs),
                     keys.text
                 ))
             }
             Op::ReverseMap(id) => {
                 self.note(Notation::ReverseMap);
-                let name = self
-                    .spec
-                    .decisions()
-                    .get(id.index())
-                    .map_or_else(|| NO_NAME.to_owned(), |decl| name_text(decl.name.as_str()));
+                let name = decision_name(self.spec, *id);
                 Rendered::atom(format!("含むブロック({name}, {})", at.text))
             }
             Op::SumBy { values, groups } => {
@@ -423,7 +402,7 @@ impl<'s> Renderer<'s> {
                 let row = self.render(row, at);
                 Rendered::atom(format!(
                     "{}[{}][{variable}]",
-                    self.constant_name(*matrix),
+                    constant_name(self.spec, *matrix),
                     row.text
                 ))
             }
@@ -480,7 +459,7 @@ impl<'s> Renderer<'s> {
             self.note(Notation::Index);
             let input = self.render(&condition.input, at);
             let input = input.wrapped(input.prec <= Prec::Compare);
-            let column = format!("{}[{variable}]", self.constant_name(condition.column));
+            let column = format!("{}[{variable}]", constant_name(self.spec, condition.column));
             parts.push(match condition.test {
                 MatchTest::Compare(comparison) => {
                     self.note(Notation::Compare);

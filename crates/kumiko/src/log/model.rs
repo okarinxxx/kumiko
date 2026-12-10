@@ -6,13 +6,13 @@ use super::describe::{Descriptions, UnknownDescriptions};
 use super::notation::Notation;
 use super::render::{Prec, Renderer};
 use super::show::{
-    bool_text, domain_name, name_text, plain_text, real_text, space_name, type_text,
+    UNDECLARED, bool_text, decision_name, domain_name, name_text, plain_text, quantity_name,
+    real_text, space_name, type_text,
 };
 use crate::spec::vocabulary::{Atom, BaseType, DomainType, PlainType, ValueType};
 use crate::spec::{ConstantData, ConstantDecl, Name, Spec};
 
 const DESCRIPTION_LABEL: &str = "    説明 (書き手の文。機械は確かめていない): ";
-const NO_NAME: &str = "「宣言なし」";
 
 /// モデル定義のログを出す。同じ仕様と説明からは、同じバイト列が出る。
 ///
@@ -207,23 +207,19 @@ impl Writer<'_> {
                 .writes
                 .iter()
                 .map(|write| {
-                    let found = self.spec.decisions().get(write.decision.index());
-                    let name = found.map_or_else(
-                        || NO_NAME.to_owned(),
-                        |decision| name_text(decision.name.as_str()),
-                    );
-                    let elements = found.map_or_else(
-                        || NO_NAME.to_owned(),
-                        |decision| space_name(self.spec, decision.elements),
-                    );
+                    let name = decision_name(self.spec, write.decision);
+                    let elements = self
+                        .spec
+                        .decisions()
+                        .get(write.decision.index())
+                        .map_or_else(
+                            || UNDECLARED.to_owned(),
+                            |decision| space_name(self.spec, decision.elements),
+                        );
                     let movable = match write.movable {
                         None => format!("全ての {elements}"),
                         Some(quantity) => {
-                            let quantity =
-                                self.spec.quantities().get(quantity.index()).map_or_else(
-                                    || NO_NAME.to_owned(),
-                                    |decl| name_text(decl.name.as_str()),
-                                );
+                            let quantity = quantity_name(self.spec, quantity);
                             format!("{quantity}[{elements}] が真の {elements}")
                         }
                     };
