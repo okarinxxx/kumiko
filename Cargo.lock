@@ -26,6 +26,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "np-bench"
+version = "0.0.0"
+dependencies = [
+ "kumiko",
+ "nested-partition",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
