@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod overflow;
+mod provenance;
 mod unsafe_check;
 mod workspace;
 
@@ -134,6 +135,16 @@ fn verify() -> bool {
     true
 }
 
+fn usage() -> ExitCode {
+    eprintln!("使い方: cargo xtask verify");
+    eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
+    eprintln!(
+        "        cargo xtask provenance record -p <パッケージ> [--manifest-path <Cargo.toml>]"
+    );
+    eprintln!("        cargo xtask provenance check [--manifest-path <Cargo.toml>]");
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let passed = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -142,11 +153,11 @@ fn main() -> ExitCode {
         ["unsafe-check", "--manifest-path", manifest] => {
             run_unsafe_check(Some(Path::new(manifest)))
         }
-        _ => {
-            eprintln!("使い方: cargo xtask verify");
-            eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
-            return ExitCode::from(2);
-        }
+        ["provenance", ref rest @ ..] => match provenance::run(rest) {
+            Some(passed) => passed,
+            None => return usage(),
+        },
+        _ => return usage(),
     };
     if passed {
         ExitCode::SUCCESS

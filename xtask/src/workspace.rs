@@ -12,6 +12,8 @@ pub const RECORDS_PATH: &str = "proofs/unsafe-sites.json";
 
 pub struct Loaded {
     pub root: PathBuf,
+    /// `cargo metadata` の `target_directory` (ビルドの出力の置き場)。
+    pub target_directory: PathBuf,
     pub crates: Vec<CrateInfo>,
     pub files: Files,
 }
@@ -22,6 +24,11 @@ pub fn load(cargo: &OsStr, manifest: Option<&Path>) -> Result<Loaded, String> {
         metadata["workspace_root"]
             .as_str()
             .ok_or("cargo metadata に workspace_root がありません")?,
+    );
+    let target_directory = PathBuf::from(
+        metadata["target_directory"]
+            .as_str()
+            .ok_or("cargo metadata に target_directory がありません")?,
     );
     let packages = metadata["packages"]
         .as_array()
@@ -43,6 +50,7 @@ pub fn load(cargo: &OsStr, manifest: Option<&Path>) -> Result<Loaded, String> {
     }
     Ok(Loaded {
         root,
+        target_directory,
         crates,
         files,
     })
