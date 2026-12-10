@@ -29,7 +29,7 @@ fn every_coverage_file_is_what_its_recipe_writes() {
 }
 
 #[test]
-fn the_folder_holds_only_the_recipes_files_and_the_readme_that_names_them() {
+fn the_folder_holds_only_the_recipes_files_and_the_readme() {
     let folder = data_path("coverage");
     let mut found = BTreeSet::new();
     for entry in std::fs::read_dir(&folder).unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
@@ -44,13 +44,32 @@ fn the_folder_holds_only_the_recipes_files_and_the_readme_that_names_them() {
     expected.insert("README.md".to_owned());
     expected.insert(".gitattributes".to_owned());
     assert_eq!(found, expected, "フォルダの中身が、作り方の一覧と違います");
+}
 
-    let readme = read_file(&folder.join("README.md")).unwrap_or_else(|e| panic!("{e}"));
-    for variant in variants() {
+/// README の表の行は、作り方 (`Variant::readme_row`) と同じ文である。作り方を変えたら、README の行も直す。
+#[test]
+fn every_row_of_the_readme_table_is_what_its_recipe_says() {
+    let readme = read_file(&data_path("coverage/README.md"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .replace("\r\n", "\n");
+    let rows: Vec<&str> = readme
+        .lines()
+        .filter(|line| line.starts_with("| `") && line.contains(".txt` |"))
+        .collect();
+    let expected: Vec<String> = variants()
+        .iter()
+        .map(|variant| variant.readme_row())
+        .collect();
+    for row in &expected {
         assert!(
-            readme.contains(&format!("`{}.txt`", variant.name)),
-            "README.md の表に `{}.txt` の行がありません",
-            variant.name
+            rows.contains(&row.as_str()),
+            "README.md の表に、作り方と同じ行がありません:
+{row}"
         );
     }
+    assert_eq!(
+        rows.len(),
+        expected.len(),
+        "README.md の表の行の数が、作り方の数と違います"
+    );
 }
