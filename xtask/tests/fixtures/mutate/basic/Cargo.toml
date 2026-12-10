@@ -1,0 +1,12 @@
+[package]
+name = "basic"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata.kumiko.mutation]
+files = ["src/calc.rs", "src/text.rs"]
+test = "checks"
+classification = "mutation/classification.toml"
+
+[workspace]
