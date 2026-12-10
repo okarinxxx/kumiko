@@ -2,9 +2,9 @@
 
 use super::show::{key_text, name_text, real_text};
 use super::violation::sentence;
-use crate::spec::evaluate::walker_over;
+use crate::spec::evaluate::evaluate_keeping_walker;
 use crate::spec::vocabulary::DomainType;
-use crate::spec::{Assignment, ConstraintDecl, EvalError, Spec, evaluate};
+use crate::spec::{Assignment, ConstraintDecl, EvalError, Spec};
 
 /// 違反の文を詳しく出すキーの数。制約ごとに、先頭からこの数だけ出す。
 const SENTENCES_PER_CONSTRAINT: usize = 3;
@@ -16,10 +16,9 @@ const SENTENCES_PER_CONSTRAINT: usize = 3;
 ///
 /// # Errors
 ///
-/// [`evaluate`] と同じ。
+/// [`evaluate`](crate::spec::evaluate()) と同じ。
 pub fn solution_report(spec: &Spec, assignment: &Assignment) -> Result<String, EvalError> {
-    let evaluation = evaluate(spec, assignment)?;
-    let mut walker = walker_over(spec, assignment, &evaluation)?;
+    let (evaluation, mut walker) = evaluate_keeping_walker(spec, assignment)?;
     let mut out = String::new();
 
     out.push_str("解の報告\n");

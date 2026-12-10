@@ -103,8 +103,6 @@ fn starts_with_name(line: &str, name: &str) -> bool {
     })
 }
 
-// 見本。
-
 fn sample_path(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/log")
@@ -188,8 +186,6 @@ fn the_solution_report_matches_the_sample_byte_for_byte() {
     assert_sample("small_100_10.report.txt", &report);
 }
 
-// 決定的。
-
 #[test]
 fn building_the_spec_twice_gives_the_same_bytes() {
     for name in INSTANCES {
@@ -204,8 +200,6 @@ fn building_the_spec_twice_gives_the_same_bytes() {
         );
     }
 }
-
-// R2: 量 1 つが 1 行で、他の量は名前で指す。
 
 /// `body` に、名前が 1 つの語として現れるか (他の名前の一部は数えない)。
 fn mentions(body: &str, name: &str) -> bool {
@@ -306,8 +300,6 @@ fn each_quantity_is_one_line_that_points_at_other_quantities_by_name() {
     );
 }
 
-// R3: 目的は項ごとに、重み × 値で。
-
 /// `名前: 重み × 値 = 積` の行から、(重み, 値, 積) を読む。
 fn parse_term(line: &str) -> (&str, f64, f64, f64) {
     let (name, rest) = line.split_once(": ").expect("項の行は `: ` を持つ");
@@ -372,8 +364,6 @@ fn the_objective_is_written_term_by_term_and_the_report_sums_to_its_value() {
     }
 }
 
-// R5: 手。
-
 #[test]
 fn every_move_has_a_line_with_its_decision_and_movable_elements() {
     let (_, model) = build("small_100_10");
@@ -397,8 +387,6 @@ fn every_move_has_a_line_with_its_decision_and_movable_elements() {
         "{lines:?}"
     );
 }
-
-// R8: 定数。
 
 #[test]
 fn every_constant_has_one_line_with_its_row_space_size_and_summary() {
@@ -434,8 +422,6 @@ fn every_constant_has_one_line_with_its_row_space_size_and_summary() {
         .expect("align_thick の行");
     assert!(line.contains("値無し "), "値無しがあれば数を出す: {line}");
 }
-
-// R7: 説明は別の行で、除けば説明なしのログと一致する。
 
 #[test]
 fn removing_the_description_lines_gives_the_log_without_descriptions() {
@@ -484,8 +470,6 @@ fn removing_the_description_lines_gives_the_log_without_descriptions() {
         .collect();
     assert_eq!(without.join("\n") + "\n", plain);
 }
-
-// R4: 制約を破る解に、違反の文が出る。
 
 #[test]
 fn a_solution_that_breaks_vp_single_order_gets_a_sentence_with_key_judgement_and_reads() {

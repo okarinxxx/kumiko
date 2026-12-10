@@ -12,16 +12,30 @@ pub(super) const UNDECLARED: &str = "「宣言なし」";
 /// 集合の値を出すときの、並べる要素の上限。超えた分は個数にする。
 const SET_SHOWN: usize = 16;
 
-/// 文字が全て英数字か `_` なら裸で、そうでなければ `「…」` で囲む。
+/// 宣言の名前の出し方。英数字と `_` だけで、数字で始まらず、真偽の字でもなければ裸で出す。
+///
+/// そうでなければ `「…」` で囲む。数や真偽のリテラルと同じ字の名前を、リテラルと読み違えないためである。
+/// 制御文字と行の区切りは `\u{…}` にして、名前が行を割らないようにする。
 pub(super) fn name_text(name: &str) -> String {
-    if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        name.to_owned()
-    } else {
-        format!("「{name}」")
+    let bare = name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && !name.starts_with(char::is_numeric)
+        && !matches!(name, "真" | "偽");
+    if bare {
+        return name.to_owned();
     }
+    let mut text = String::from("「");
+    for c in name.chars() {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            text.extend(c.escape_unicode());
+        } else {
+            text.push(c);
+        }
+    }
+    text.push('」');
+    text
 }
 
-/// 宣言の名前。位置が仕様に無ければ、宣言の無い印 (確定した仕様では出ない)。
+/// 宣言の名前。位置が仕様に無ければ [`UNDECLARED`]。
 pub(super) fn constant_name(spec: &Spec, id: ConstantId) -> String {
     spec.constants().get(id.index()).map_or_else(
         || UNDECLARED.to_owned(),

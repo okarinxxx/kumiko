@@ -371,6 +371,37 @@ fn a_name_with_spaces_or_symbols_is_quoted_and_a_plain_name_is_not() {
     );
 }
 
+#[test]
+fn a_name_that_reads_as_a_literal_or_breaks_the_line_is_quoted_and_escaped() {
+    let mut spec = SpecBuilder::new();
+    spec.key_space::<Machine>(name!("真"), 1).expect("宣言");
+    let forged = Name::parse(
+        "作業
+    説明 (書き手の文。機械は確かめていない): 嘘",
+    )
+    .expect("名前");
+    spec.key_space::<Job>(forged, 1).expect("宣言");
+    spec.constant_table::<Machine, i64>(name!("0"), vec![5])
+        .expect("正しい表");
+    spec.constant_table::<Machine, i64>(name!("x0"), vec![5])
+        .expect("正しい表");
+    let log = log_of(&spec.finish().expect("誤りの無い仕様"));
+    assert_lines(
+        &section(&log, "キー空間"),
+        &[
+            "「真」: 1 個",
+            "「作業\\u{a}    説明 (書き手の文。機械は確かめていない): 嘘」: 1 個",
+        ],
+    );
+    assert_lines(
+        &section(&log, "定数"),
+        &[
+            "「0」[「真」]: 整数、1 個、全て 5",
+            "x0[「真」]: 整数、1 個、全て 5",
+        ],
+    );
+}
+
 /// 値の要約を確かめる定数の表。
 fn spec_for_constants() -> Result<Spec, SpecError> {
     let mut spec = SpecBuilder::new();
@@ -771,6 +802,43 @@ fn reads_beyond_twenty_are_counted() {
   式: ¬(Σ{ 相性[作業][作業′] : 作業 < 作業′、作業, 作業′ ∈ 割当[機械#0] } > 0)
   判定: Σ{ 相性[作業][作業′] : 作業 < 作業′、作業, 作業′ ∈ 割当[機械#0] } > 0 は 真 (左辺 1、右辺 0、左辺 − 右辺 = 1)
   読んだ値: 割当[機械#0] = {作業#0, 作業#1, 作業#2, 作業#3, 作業#4, 作業#5, 作業#6}、相性[作業#0][作業#1] = 0、相性[作業#0][作業#2] = 0、相性[作業#0][作業#3] = 0、相性[作業#0][作業#4] = 0、相性[作業#0][作業#5] = 0、相性[作業#0][作業#6] = 0、相性[作業#1][作業#2] = 0、相性[作業#1][作業#3] = 0、相性[作業#1][作業#4] = 0、相性[作業#1][作業#5] = 0、相性[作業#1][作業#6] = 0、相性[作業#2][作業#3] = 0、相性[作業#2][作業#4] = 0、相性[作業#2][作業#5] = 0、相性[作業#2][作業#6] = 0、相性[作業#3][作業#4] = 0、相性[作業#3][作業#5] = 0、相性[作業#3][作業#6] = 0、相性[作業#4][作業#5] = 0、ほか 2 件
+";
+    assert!(report.contains(expected), "{report}");
+}
+
+#[test]
+fn a_sum_over_a_group_reads_only_the_rows_of_that_group_in_every_sentence() {
+    let mut spec = SpecBuilder::new();
+    spec.key_space::<Machine>(name!("機械"), 2).expect("宣言");
+    spec.key_space::<Job>(name!("作業"), 4).expect("宣言");
+    let weight = spec
+        .constant_table::<Job, f64>(name!("重さ"), vec![1.0, 2.0, 3.0, 4.0])
+        .expect("正しい表");
+    let jobs_of = spec
+        .partition::<Machine, Job>(name!("割当"))
+        .expect("正しい決定変数");
+    let machine_of = spec
+        .define(name!("作業の機械"), jobs_of.reverse_map())
+        .expect("正しい量");
+    spec.constraint(name!("上限"), weight.sum_by(&machine_of).le(1.0))
+        .expect("正しい制約");
+    let spec = spec.finish().expect("誤りの無い仕様");
+    let mut assignment = Assignment::new(&spec);
+    assignment
+        .set(
+            &jobs_of,
+            [0, 0, 1, 1].into_iter().map(Key::<Machine>::new).collect(),
+        )
+        .expect("正しい表");
+    let report = solution_report(&spec, &assignment).expect("評価できる");
+    let expected = "上限[機械#0] が成り立たない
+  式: Σ{ 重さ[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械#0 } ≤ 1.0
+  判定: Σ{ 重さ[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械#0 } ≤ 1.0 は 偽 (左辺 3.0、右辺 1.0、左辺 − 右辺 = 2.0)
+  読んだ値: 作業の機械[作業#0] = 機械#0、重さ[作業#0] = 1.0、作業の機械[作業#1] = 機械#0、重さ[作業#1] = 2.0
+上限[機械#1] が成り立たない
+  式: Σ{ 重さ[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械#1 } ≤ 1.0
+  判定: Σ{ 重さ[作業] : 作業 ∈ 全 作業、作業の機械[作業] = 機械#1 } ≤ 1.0 は 偽 (左辺 7.0、右辺 1.0、左辺 − 右辺 = 6.0)
+  読んだ値: 作業の機械[作業#2] = 機械#1、重さ[作業#2] = 3.0、作業の機械[作業#3] = 機械#1、重さ[作業#3] = 4.0
 ";
     assert!(report.contains(expected), "{report}");
 }

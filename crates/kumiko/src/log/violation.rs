@@ -74,8 +74,6 @@ fn skeleton(node: &Node) -> Skeleton<'_> {
 }
 
 /// 制約 `constraint` が、キー `key` で成り立たない理由の文。
-///
-/// `walker` は、評価の結果の量を持っていなければならない。
 pub(super) fn sentence<'s>(
     spec: &'s Spec,
     walker: &mut Walker<'s>,

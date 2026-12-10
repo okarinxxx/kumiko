@@ -74,12 +74,6 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// 計算済みの量の列を持たせる。量を宣言の順に計算し直さずに、式を 1 つ歩くため。
-    pub(crate) fn with_quantities(mut self, quantities: Vec<Vec<Val>>) -> Self {
-        self.quantities = quantities;
-        self
-    }
-
     /// 読んだ値の記録を始める。前の記録は捨てる。
     pub(crate) fn start_reads(&mut self) {
         self.reads = Some(Vec::new());
@@ -110,6 +104,10 @@ impl<'a> Walker<'a> {
 
     pub(crate) fn add_quantity(&mut self, column: Vec<Val>) {
         self.quantities.push(column);
+    }
+
+    pub(crate) fn quantities(&self) -> &[Vec<Val>] {
+        &self.quantities
     }
 
     pub(crate) fn into_quantities(self) -> Vec<Vec<Val>> {
@@ -432,7 +430,32 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// 群 `k` の和を、読んだ値を記録しながら出す。記録に残すのは、群が `k` の行で読んだ値だけである。
+    fn sum_of_group(&mut self, node: &Node, values: &Node, groups: &Node, k: usize) -> Step<Val> {
+        let rows = self.size_of(values.domain)?;
+        let mut sum = zero(node.value)?;
+        for row in 0..rows {
+            let outer = self.reads.replace(Vec::new());
+            let group = self.eval(groups, row);
+            let group_reads = std::mem::replace(&mut self.reads, outer);
+            if group? != Val::Key(k) {
+                continue;
+            }
+            if let (Some(reads), Some(group_reads)) = (&mut self.reads, group_reads) {
+                reads.extend(group_reads);
+            }
+            let value = self.eval(values, row)?;
+            if value != Val::Absent {
+                sum = arithmetic(ArithmeticOp::Add, &sum, &value)?;
+            }
+        }
+        Ok(sum)
+    }
+
     fn sum_by(&mut self, node: &Node, values: &Node, groups: &Node, k: usize) -> Step<Val> {
+        if self.reads.is_some() {
+            return self.sum_of_group(node, values, groups, k);
+        }
         let cache_key = std::ptr::from_ref(node);
         if !self.sums_by.contains_key(&cache_key) {
             let rows = self.size_of(values.domain)?;

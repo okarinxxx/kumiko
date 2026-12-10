@@ -46,10 +46,6 @@ impl Evaluation {
         }
     }
 
-    pub(crate) fn quantity_columns(&self) -> Vec<Vec<Val>> {
-        self.quantities.clone()
-    }
-
     /// 全ての制約が、全てのキーで真か。
     #[must_use]
     pub fn is_feasible(&self) -> bool {

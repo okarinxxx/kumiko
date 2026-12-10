@@ -43,16 +43,12 @@ fn block_tables<'a>(
     Ok(block_of)
 }
 
-/// 評価の結果の量を持たせた歩き手。ログが、制約の式を 1 つのキーで歩き直すのに使う。
-///
-/// 結果は同じ仕様と割当から出したものでなければならない。
-pub(crate) fn walker_over<'a>(
-    spec: &'a Spec,
-    assignment: &'a Assignment,
-    evaluation: &Evaluation,
-) -> Result<Walker<'a>, EvalError> {
-    Ok(Walker::new(spec, block_tables(spec, assignment)?)
-        .with_quantities(evaluation.quantity_columns()))
+/// 全構築の評価の中身。歩き手は、全ての量の列を持っている。
+struct Walked<'a> {
+    walker: Walker<'a>,
+    violations: Vec<Violation>,
+    terms: Vec<TermValue>,
+    objective: f64,
 }
 
 /// 仕様を、割当で全構築して評価する。
@@ -64,6 +60,33 @@ pub(crate) fn walker_over<'a>(
 /// - 評価が数値の検査に当たれば [`EvalError::Computation`]
 /// - 目的関数値が有限でなければ [`EvalError::NonFiniteObjectiveTerm`]・[`EvalError::NonFiniteObjective`]
 pub fn evaluate(spec: &Spec, assignment: &Assignment) -> Result<Evaluation, EvalError> {
+    let walked = walk_all(spec, assignment)?;
+    Ok(Evaluation::new(
+        spec.id(),
+        walked.walker.into_quantities(),
+        walked.violations,
+        walked.terms,
+        walked.objective,
+    ))
+}
+
+/// [`evaluate`] の結果と、その量の列を持ったままの歩き手。ログが、制約の式を 1 つのキーで歩き直すのに使う。
+pub(crate) fn evaluate_keeping_walker<'a>(
+    spec: &'a Spec,
+    assignment: &'a Assignment,
+) -> Result<(Evaluation, Walker<'a>), EvalError> {
+    let walked = walk_all(spec, assignment)?;
+    let evaluation = Evaluation::new(
+        spec.id(),
+        walked.walker.quantities().to_vec(),
+        walked.violations,
+        walked.terms,
+        walked.objective,
+    );
+    Ok((evaluation, walked.walker))
+}
+
+fn walk_all<'a>(spec: &'a Spec, assignment: &'a Assignment) -> Result<Walked<'a>, EvalError> {
     let mut walker = Walker::new(spec, block_tables(spec, assignment)?);
     let column = |walker: &mut Walker<'_>, kind, name: &Name, node: &Node| {
         walker
@@ -137,11 +160,10 @@ pub fn evaluate(spec: &Spec, assignment: &Assignment) -> Result<Evaluation, Eval
             value,
         });
     }
-    Ok(Evaluation::new(
-        spec.id(),
-        walker.into_quantities(),
+    Ok(Walked {
+        walker,
         violations,
         terms,
         objective,
-    ))
+    })
 }
