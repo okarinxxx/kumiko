@@ -1,5 +1,3 @@
-//! 開発の検証の入口。`cargo xtask verify` が全ての段を順に走らせる。
-
 #![forbid(unsafe_code)]
 
 mod unsafe_check;
@@ -10,7 +8,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// 外部の cargo を呼ぶ段。
 struct CargoStep {
     name: &'static str,
     args: &'static [&'static str],
@@ -58,7 +55,7 @@ const STEPS: [Step; 5] = [
     }),
 ];
 
-/// `cargo run` が設定する CARGO を使い、rustup の別の版に切り替わらないようにする。
+/// `cargo run` は実行時に、ビルドに使った cargo の実体のパスを CARGO で渡す。
 fn cargo() -> OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
@@ -84,10 +81,10 @@ fn run_cargo(step: &CargoStep, root: &Path) -> bool {
     }
 }
 
-/// `unsafe` の検査。表を出し、指摘があれば全て出して false を返す。
 fn run_unsafe_check(manifest: Option<&Path>) -> bool {
     let result = workspace::load(&cargo(), manifest).and_then(|mut loaded| {
-        let records = workspace::load_records(&loaded.root, &mut loaded.files)?;
+        let (records, existing_lean_files) = workspace::load_records(&loaded.root)?;
+        loaded.files.existing_lean_files = existing_lean_files;
         Ok((loaded, records))
     });
     let (loaded, records) = match result {

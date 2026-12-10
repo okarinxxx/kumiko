@@ -1,5 +1,3 @@
-//! 仮のクレートを作り、本物の `cargo metadata` を通して、根ごとの forbid の検査を確かめる。
-
 #![forbid(unsafe_code)]
 
 use std::fs;

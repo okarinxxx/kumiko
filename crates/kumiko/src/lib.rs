@@ -1,5 +1,3 @@
-//! kumiko の基盤クレート。
-
 #[cfg(test)]
 mod tests {
     #[test]

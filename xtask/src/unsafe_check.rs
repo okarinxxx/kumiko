@@ -1,16 +1,9 @@
-//! `unsafe` の規則の検査。入出力を持たない純関数だけを置く。
-//!
-//! 規則は #1 と #2 が定める。評価器と道具のクレートは、全てのターゲットの根に無条件の
-//! `#![forbid(unsafe_code)]` を持つ。基盤のクレートは、`unsafe` の字句を持つファイルごとに
-//! `proofs/unsafe-sites.json` の記録を持つ。
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
-/// クレートの種類。各 `Cargo.toml` の `[package.metadata.kumiko] kind` に書く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrateKind {
     Foundation,
@@ -19,7 +12,6 @@ pub enum CrateKind {
 }
 
 impl CrateKind {
-    /// `kind` の値を読む。未知の値は `None` で、`MissingKind` として扱う。
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "foundation" => Some(Self::Foundation),
@@ -38,29 +30,21 @@ impl CrateKind {
     }
 }
 
-/// `cargo metadata` から読んだ 1 クレート。パスはワークスペースの根からの相対で、区切りは `/`。
 #[derive(Debug, Clone)]
 pub struct CrateInfo {
     pub name: String,
-    /// `kind` が無いか未知なら `None`。
     pub kind: Option<CrateKind>,
     pub edition: String,
-    /// クレートのディレクトリ。ワークスペースの根そのものなら空文字列。
     pub dir: String,
-    /// 全てのターゲットの根 (`targets[].src_path`)。
     pub roots: Vec<String>,
 }
 
-/// 検査が読むファイル。
 #[derive(Debug, Default)]
 pub struct Files {
-    /// ワークスペースの根からの相対パスと、`.rs` の中身。
     pub sources: BTreeMap<String, String>,
-    /// 実在する Lean のファイルの相対パス。
-    pub lean: BTreeSet<String>,
+    pub existing_lean_files: BTreeSet<String>,
 }
 
-/// `proofs/unsafe-sites.json` の 1 件。1 件は 1 ファイル。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub file: String,
@@ -70,18 +54,13 @@ pub struct Record {
     pub theorems: Vec<String>,
 }
 
-/// 記録が古い理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StaleReason {
-    /// 同じファイルの記録が 2 件以上ある。
     Duplicate,
-    /// ファイルに `unsafe` が無い。
     NoUnsafe,
-    /// ファイルが基盤のクレートの下に無い。
     NotInFoundation,
 }
 
-/// 検査の指摘。分岐は文字列でなくこの型で行う。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
     MissingKind {
@@ -119,7 +98,6 @@ pub enum Finding {
 }
 
 impl Finding {
-    /// 指摘の種類の名前。出力と、テストが読む目印に使う。
     pub fn code(&self) -> &'static str {
         match self {
             Self::MissingKind { .. } => "MissingKind",
@@ -195,20 +173,16 @@ impl fmt::Display for Finding {
     }
 }
 
-/// 1 ファイルの字句の走査結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scan {
     pub unsafe_count: usize,
-    /// 字句の列の FNV-1a 64 を 16 桁の 16 進で書いたもの。
     pub token_hash: String,
 }
 
-/// 字句に分けられなかった。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexError;
 
 fn lex(source: &str) -> Result<TokenStream, LexError> {
-    // 改行の違いで、複数行の文字列の字句が変わらないようにする。
     TokenStream::from_str(&source.replace("\r\n", "\n")).map_err(|_| LexError)
 }
 
@@ -218,9 +192,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     })
 }
 
-/// 字句を空白と位置に依らない文字列にし、`unsafe` を数える。
-/// マクロの中と無効な `cfg` の下も、字句なので数える。
-fn flatten(stream: TokenStream, text: &mut String, count: &mut usize) {
+fn flatten_counting_unsafe(stream: TokenStream, text: &mut String, count: &mut usize) {
     for tree in stream {
         match tree {
             TokenTree::Ident(ident) => {
@@ -240,7 +212,7 @@ fn flatten(stream: TokenStream, text: &mut String, count: &mut usize) {
                     Delimiter::None => ('\u{1}', '\u{2}'),
                 };
                 text.push(open);
-                flatten(group.stream(), text, count);
+                flatten_counting_unsafe(group.stream(), text, count);
                 text.push(close);
             }
         }
@@ -251,7 +223,7 @@ fn flatten(stream: TokenStream, text: &mut String, count: &mut usize) {
 pub fn scan(source: &str) -> Result<Scan, LexError> {
     let mut text = String::new();
     let mut unsafe_count = 0;
-    flatten(lex(source)?, &mut text, &mut unsafe_count);
+    flatten_counting_unsafe(lex(source)?, &mut text, &mut unsafe_count);
     Ok(Scan {
         unsafe_count,
         token_hash: format!("{:016x}", fnv1a64(text.as_bytes())),
@@ -262,7 +234,6 @@ fn is_punct(tree: Option<&TokenTree>, expected: char) -> bool {
     matches!(tree, Some(TokenTree::Punct(p)) if p.as_char() == expected)
 }
 
-/// `[...]` の中身が `forbid(.., unsafe_code, ..)` か。
 fn is_forbid_unsafe_code(attribute: &Group) -> bool {
     let inner: Vec<TokenTree> = attribute.stream().into_iter().collect();
     let [TokenTree::Ident(name), TokenTree::Group(lints)] = inner.as_slice() else {
@@ -277,7 +248,6 @@ fn is_forbid_unsafe_code(attribute: &Group) -> bool {
         .any(|lint| matches!(lint, [TokenTree::Ident(id)] if id == "unsafe_code"))
 }
 
-/// 先頭の内側属性に、無条件の `forbid(unsafe_code)` があるか。
 pub fn has_unconditional_forbid(source: &str) -> Result<bool, LexError> {
     let tokens: Vec<TokenTree> = lex(source)?.into_iter().collect();
     let mut rest = tokens.as_slice();
@@ -304,7 +274,6 @@ fn in_dir(path: &str, dir: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// 基盤のクレートのファイル。ディレクトリの下の全ての `.rs` と、その外に置いたターゲットの根。
 fn foundation_sources<'a>(
     krate: &'a CrateInfo,
     files: &'a Files,
@@ -317,8 +286,7 @@ fn foundation_sources<'a>(
 
 pub fn check(crates: &[CrateInfo], files: &Files, records: &[Record]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    // 基盤の各ファイルの走査結果。字句に分けられなかったものは `None`。
-    let mut foundation: BTreeMap<&str, Option<Scan>> = BTreeMap::new();
+    let mut foundation: BTreeMap<&str, Result<Scan, LexError>> = BTreeMap::new();
 
     for krate in crates {
         match krate.kind {
@@ -351,8 +319,8 @@ pub fn check(crates: &[CrateInfo], files: &Files, records: &[Record]) -> Vec<Fin
                     });
                 }
                 for (path, source) in foundation_sources(krate, files) {
-                    let scanned = scan(source).ok();
-                    if scanned.is_none() {
+                    let scanned = scan(source);
+                    if scanned.is_err() {
                         findings.push(Finding::Unlexable { file: path.clone() });
                     }
                     foundation.insert(path, scanned);
@@ -375,13 +343,12 @@ pub fn check(crates: &[CrateInfo], files: &Files, records: &[Record]) -> Vec<Fin
                 file: record.file.clone(),
                 reason: StaleReason::NotInFoundation,
             }),
-            // 字句に分けられないファイルは Unlexable で既に報告した。
-            Some(None) => {}
-            Some(Some(scan)) if scan.unsafe_count == 0 => findings.push(Finding::StaleRecord {
+            Some(Err(LexError)) => {}
+            Some(Ok(scan)) if scan.unsafe_count == 0 => findings.push(Finding::StaleRecord {
                 file: record.file.clone(),
                 reason: StaleReason::NoUnsafe,
             }),
-            Some(Some(scan)) => {
+            Some(Ok(scan)) => {
                 let hash_matches = scan.token_hash == record.token_hash;
                 if scan.unsafe_count != record.unsafe_count || !hash_matches {
                     findings.push(Finding::RecordMismatch {
@@ -393,7 +360,7 @@ pub fn check(crates: &[CrateInfo], files: &Files, records: &[Record]) -> Vec<Fin
                 }
             }
         }
-        if !files.lean.contains(&record.lean_file) {
+        if !files.existing_lean_files.contains(&record.lean_file) {
             findings.push(Finding::MissingLeanFile {
                 file: record.file.clone(),
                 lean_file: record.lean_file.clone(),
@@ -402,7 +369,7 @@ pub fn check(crates: &[CrateInfo], files: &Files, records: &[Record]) -> Vec<Fin
     }
 
     for (path, scanned) in &foundation {
-        if let Some(scan) = scanned
+        if let Ok(scan) = scanned
             && scan.unsafe_count > 0
             && !recorded.contains(path)
         {
@@ -415,12 +382,10 @@ pub fn check(crates: &[CrateInfo], files: &Files, records: &[Record]) -> Vec<Fin
     findings
 }
 
-/// 全角の文字を 2 桁として数えた表示の幅。
 fn display_width(text: &str) -> usize {
     text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }
 
-/// 列をそろえた表にする。先頭の行は見出し。
 fn table(rows: &[Vec<String>]) -> String {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns)
@@ -451,7 +416,6 @@ fn row<const N: usize>(cells: [&str; N]) -> Vec<String> {
     cells.iter().map(|c| (*c).to_string()).collect()
 }
 
-/// 人が読む表。クレート・種類・根ごとの forbid・ファイルごとの unsafe の数・記録を出す。
 pub fn render_report(crates: &[CrateInfo], files: &Files, records: &[Record]) -> String {
     let mut out = String::new();
 
@@ -556,7 +520,7 @@ mod tests {
                 .iter()
                 .map(|(p, s)| (p.to_string(), s.to_string()))
                 .collect(),
-            lean: BTreeSet::new(),
+            existing_lean_files: BTreeSet::new(),
         }
     }
 
@@ -594,7 +558,9 @@ mod tests {
     }
 
     fn with_lean(mut files: Files) -> Files {
-        files.lean.insert("proofs/lean/Base.lean".into());
+        files
+            .existing_lean_files
+            .insert("proofs/lean/Base.lean".into());
         files
     }
 
@@ -609,7 +575,6 @@ mod tests {
     #[test]
     fn forbid_that_does_not_count() {
         let cases = [
-            // 試作 evalcore/src/lib.rs の 4 行目の形
             "#![cfg_attr(not(feature = \"unchecked\"), forbid(unsafe_code))]\npub fn f() {}\n",
             "#![deny(unsafe_code)]\npub fn f() {}\n",
             "// #![forbid(unsafe_code)]\npub fn f() {}\n",

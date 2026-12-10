@@ -1,5 +1,4 @@
-//! 検査の入出力。`cargo metadata`・ソースの読み込み・記録のファイルを、純関数の `check` に渡す形にする。
-
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +8,6 @@ use serde_json::Value;
 
 use crate::unsafe_check::{CrateInfo, CrateKind, Files, Record};
 
-/// 記録のファイルの、ワークスペースの根からのパス。
 pub const RECORDS_PATH: &str = "proofs/unsafe-sites.json";
 
 pub struct Loaded {
@@ -18,7 +16,6 @@ pub struct Loaded {
     pub files: Files,
 }
 
-/// ワークスペースのクレートとソースを読む。`manifest` を省くと、今のディレクトリのワークスペース。
 pub fn load(cargo: &OsStr, manifest: Option<&Path>) -> Result<Loaded, String> {
     let metadata = cargo_metadata(cargo, manifest)?;
     let root = PathBuf::from(
@@ -70,7 +67,6 @@ fn cargo_metadata(cargo: &OsStr, manifest: Option<&Path>) -> Result<Value, Strin
         .map_err(|e| format!("cargo metadata の出力を読めません: {e}"))
 }
 
-/// ワークスペースの根からの相対パスにし、区切りを `/` にする。
 fn relative(root: &Path, path: &Path) -> String {
     let path = path.strip_prefix(root).unwrap_or(path);
     path.to_string_lossy().replace('\\', "/")
@@ -126,17 +122,17 @@ fn read_rs_files(root: &Path, dir: &Path, files: &mut Files) -> Result<(), Strin
     Ok(())
 }
 
-/// 記録のファイルを読み、各記録の `lean_file` が実在するかを `files` に写す。
-pub fn load_records(root: &Path, files: &mut Files) -> Result<Vec<Record>, String> {
+pub fn load_records(root: &Path) -> Result<(Vec<Record>, BTreeSet<String>), String> {
     let text = fs::read_to_string(root.join(RECORDS_PATH))
         .map_err(|e| format!("{RECORDS_PATH} を読めません: {e}"))?;
     let records = parse_records(&text)?;
-    for record in &records {
-        if root.join(&record.lean_file).is_file() {
-            files.lean.insert(record.lean_file.clone());
-        }
-    }
-    Ok(records)
+    let existing_lean_files = records
+        .iter()
+        .map(|record| &record.lean_file)
+        .filter(|lean_file| root.join(lean_file).is_file())
+        .cloned()
+        .collect();
+    Ok((records, existing_lean_files))
 }
 
 pub fn parse_records(text: &str) -> Result<Vec<Record>, String> {
