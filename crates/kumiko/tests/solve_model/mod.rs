@@ -49,7 +49,7 @@ pub struct Model {
 }
 
 #[track_caller]
-fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
+pub fn ok<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     result.expect("正しい宣言")
 }
 
