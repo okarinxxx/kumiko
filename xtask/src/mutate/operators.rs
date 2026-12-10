@@ -9,8 +9,8 @@ use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
     Arm, Attribute, BinOp, Block, Expr, ExprBinary, ExprIf, ExprLit, ExprMethodCall, ExprRepeat,
-    ExprUnary, GenericArgument, ImplItemFn, ItemFn, ItemImpl, ItemMod, ItemTrait, Lit, Meta, Pat,
-    Stmt, Token, TraitItemFn, Type, UnOp,
+    ExprUnary, GenericArgument, ImplItemFn, ItemFn, ItemImpl, ItemMod, ItemTrait, Lit, Macro, Meta,
+    Pat, Stmt, Token, TraitItemFn, Type, UnOp,
 };
 
 const MAX_ORIGINAL_CHARS: usize = 80;
@@ -75,6 +75,20 @@ impl Mutation {
     }
 }
 
+/// 変異を向けなかった範囲の数。検出率は、向けた範囲の内の変異だけの割合なので、人が読めるように数える。
+/// 数えるのは、向けなかった範囲のうち一番外側のものだけ (その中の範囲は数えない)。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Skipped {
+    /// `const fn` の本体。
+    pub const_fns: usize,
+    /// マクロの呼び出しの引数。構文木に入っていないので触らない。
+    pub macros: usize,
+    /// `const`・`static` の式 (関連定数と `const { }` のブロックを含む)。
+    pub consts: usize,
+    /// `#[test]` と `#[cfg(test)]` の付いた項目。
+    pub test_only: usize,
+}
+
 pub fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -117,7 +131,7 @@ impl<'a> LineIndex<'a> {
 }
 
 /// 改行は `\n` に揃えたソースを渡す。
-pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
+pub fn collect(source: &str) -> Result<(Vec<Mutation>, Skipped), String> {
     let file = syn::parse_file(source).map_err(|e| {
         let at = e.span().start();
         format!("{}:{}: {e}", at.line, at.column + 1)
@@ -128,9 +142,11 @@ pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
         scope: Vec::new(),
         contexts: Vec::new(),
         blocks: Vec::new(),
+        skipped: Skipped::default(),
         found: Vec::new(),
     };
     collector.visit_file(&file);
+    let skipped = collector.skipped;
     let mut found = collector.found;
     let mut blocks = collector.blocks;
     blocks.sort_by_key(|b| (b.start, std::cmp::Reverse(b.end)));
@@ -151,7 +167,7 @@ pub fn collect(source: &str) -> Result<Vec<Mutation>, String> {
         *count += 1;
         mutation.nth = *count;
     }
-    Ok(found)
+    Ok((found, skipped))
 }
 
 /// 囲む文のうち、中括弧のブロックを `{…}` に替えたもの。ブロックの中は、中の文が別の文脈を持つので入れない。
@@ -240,6 +256,7 @@ struct Collector<'a> {
     contexts: Vec<Range<usize>>,
     /// 見つけたブロックの範囲。
     blocks: Vec<Range<usize>>,
+    skipped: Skipped,
     found: Vec<Mutation>,
 }
 
@@ -448,6 +465,22 @@ impl Collector<'_> {
         }
     }
 
+    /// 変異を向けない関数か。向けないなら、何として数えたかを `skipped` に足す。
+    fn skip_fn(&mut self, attrs: &[Attribute], sig: &syn::Signature) -> bool {
+        if self.skip_test_only(attrs) {
+            return true;
+        }
+        let is_const = sig.constness.is_some();
+        self.skipped.const_fns += usize::from(is_const);
+        is_const
+    }
+
+    fn skip_test_only(&mut self, attrs: &[Attribute]) -> bool {
+        let test_only = is_test_only(attrs);
+        self.skipped.test_only += usize::from(test_only);
+        test_only
+    }
+
     fn push_context(&mut self, node: &impl ToTokens) -> bool {
         let range = self.range(node);
         let pushed = range.is_some();
@@ -554,7 +587,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {
-        if is_test_only(&item.attrs) || item.sig.constness.is_some() {
+        if self.skip_fn(&item.attrs, &item.sig) {
             return;
         }
         self.scoped(item.sig.ident.to_string(), &item.attrs, |this| {
@@ -563,7 +596,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast ImplItemFn) {
-        if is_test_only(&item.attrs) || item.sig.constness.is_some() {
+        if self.skip_fn(&item.attrs, &item.sig) {
             return;
         }
         self.scoped(item.sig.ident.to_string(), &item.attrs, |this| {
@@ -575,7 +608,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         let Some(block) = &item.default else {
             return;
         };
-        if is_test_only(&item.attrs) || item.sig.constness.is_some() {
+        if self.skip_fn(&item.attrs, &item.sig) {
             return;
         }
         self.scoped(item.sig.ident.to_string(), &item.attrs, |this| {
@@ -584,7 +617,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
-        if is_test_only(&item.attrs) {
+        if self.skip_test_only(&item.attrs) {
             return;
         }
         let self_ty = text_of(&item.self_ty);
@@ -600,7 +633,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_trait(&mut self, item: &'ast ItemTrait) {
-        if is_test_only(&item.attrs) {
+        if self.skip_test_only(&item.attrs) {
             return;
         }
         self.scoped(item.ident.to_string(), &item.attrs, |this| {
@@ -611,7 +644,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        if is_test_only(&item.attrs) {
+        if self.skip_test_only(&item.attrs) {
             return;
         }
         let Some((_, items)) = &item.content else {
@@ -630,12 +663,28 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
     // 型・パターン・属性・const と static・列挙型・const のブロックとジェネリクス引数は触らない。
     // マクロの中は、構文木に入っていないので触らない。
-    fn visit_item_const(&mut self, _: &'ast syn::ItemConst) {}
-    fn visit_item_static(&mut self, _: &'ast syn::ItemStatic) {}
-    fn visit_impl_item_const(&mut self, _: &'ast syn::ImplItemConst) {}
-    fn visit_trait_item_const(&mut self, _: &'ast syn::TraitItemConst) {}
+    // const・static・マクロ・const fn・テスト用の項目は、触らなかった数を `skipped` に数える。
+    fn visit_item_const(&mut self, _: &'ast syn::ItemConst) {
+        self.skipped.consts += 1;
+    }
+    fn visit_item_static(&mut self, _: &'ast syn::ItemStatic) {
+        self.skipped.consts += 1;
+    }
+    fn visit_impl_item_const(&mut self, _: &'ast syn::ImplItemConst) {
+        self.skipped.consts += 1;
+    }
+    fn visit_trait_item_const(&mut self, _: &'ast syn::TraitItemConst) {
+        self.skipped.consts += 1;
+    }
+    fn visit_expr_const(&mut self, _: &'ast syn::ExprConst) {
+        self.skipped.consts += 1;
+    }
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        if !mac.tokens.is_empty() {
+            self.skipped.macros += 1;
+        }
+    }
     fn visit_item_enum(&mut self, _: &'ast syn::ItemEnum) {}
-    fn visit_expr_const(&mut self, _: &'ast syn::ExprConst) {}
     fn visit_type(&mut self, _: &'ast Type) {}
     fn visit_pat(&mut self, _: &'ast Pat) {}
     fn visit_attribute(&mut self, _: &'ast Attribute) {}

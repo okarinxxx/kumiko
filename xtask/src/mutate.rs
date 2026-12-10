@@ -411,7 +411,8 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         let text = fs::read_to_string(path)
             .map_err(|e| format!("{} を読めません: {e}", path.display()))?;
         let file = path.to_string_lossy().replace('\\', "/");
-        let mutations = operators::collect(&normalize(&text)).map_err(|e| format!("{file}:{e}"))?;
+        let (mutations, _) =
+            operators::collect(&normalize(&text)).map_err(|e| format!("{file}:{e}"))?;
         let sites: Vec<Site> = mutations
             .into_iter()
             .zip(1..)
@@ -471,8 +472,12 @@ fn execute(args: &[&str]) -> Result<bool, String> {
             )
         })?;
         let text = normalize(&text);
-        let mutations = operators::collect(&text).map_err(|e| format!("{file}:{e}"))?;
-        file_counts.push((file.clone(), mutations.len()));
+        let (mutations, skipped) = operators::collect(&text).map_err(|e| format!("{file}:{e}"))?;
+        file_counts.push(report::FileTarget {
+            file: file.clone(),
+            mutations: mutations.len(),
+            skipped,
+        });
         for mutation in mutations {
             let id = u32::try_from(sites.len() + 1).map_err(|_| "変異が多すぎます")?;
             sites.push(Site {

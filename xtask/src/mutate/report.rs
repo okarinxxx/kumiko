@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::classify::{self, Class, Entry, Key};
+use super::operators::Skipped;
 use super::run::Rerun;
 use super::{Site, Verdict};
 
@@ -19,11 +20,18 @@ const CATEGORY_ORDER: [&str; 9] = [
     "文の削除",
 ];
 
+/// 変異を向けたファイルと、その変異の数と、向けなかった範囲の数。
+pub struct FileTarget {
+    pub file: String,
+    /// コンパイル不可を含む。
+    pub mutations: usize,
+    pub skipped: Skipped,
+}
+
 pub struct Input<'a> {
     pub package: &'a str,
     pub test_target: &'a str,
-    /// 変異を向けたファイルと、その変異の数 (コンパイル不可を含む)。
-    pub files: &'a [(String, usize)],
+    pub files: &'a [FileTarget],
     pub sites: &'a [Site],
     pub verdicts: &'a BTreeMap<u32, Verdict>,
     pub entries: &'a [Entry],
@@ -81,6 +89,14 @@ fn change(site: &Site) -> String {
         "{} → {}",
         code(&site.mutation.shown_from),
         code(&site.mutation.shown_to)
+    )
+}
+
+/// 変異を向けなかった範囲の数の文。
+fn skipped_text(skipped: &Skipped) -> String {
+    format!(
+        "`const fn` の本体 {} 個、マクロの引数 {} 個、`const`・`static` {} 個、`#[test]`・`#[cfg(test)]` {} 個",
+        skipped.const_fns, skipped.macros, skipped.consts, skipped.test_only
     )
 }
 
@@ -197,13 +213,29 @@ pub fn render(input: &Input<'_>) -> Rendered {
         input.test_target, input.control_secs, input.timeout_secs
     );
     let _ = writeln!(out, "## 対象\n");
-    for (file, count) in input.files {
-        let _ = writeln!(out, "- {file}: 変異 {count} 個");
+    let mut skipped = Skipped::default();
+    for target in input.files {
+        let _ = writeln!(
+            out,
+            "- {}: 変異 {} 個 (向けなかった範囲: {})",
+            target.file,
+            target.mutations,
+            skipped_text(&target.skipped)
+        );
+        skipped.const_fns += target.skipped.const_fns;
+        skipped.macros += target.skipped.macros;
+        skipped.consts += target.skipped.consts;
+        skipped.test_only += target.skipped.test_only;
     }
     let _ = writeln!(
         out,
-        "- 合計: 変異 {} 個 (コンパイル不可 {} 個を除くと {valid} 個)\n",
+        "- 合計: 変異 {} 個 (コンパイル不可 {} 個を除くと {valid} 個)",
         totals.total, totals.compile_fail
+    );
+    let _ = writeln!(
+        out,
+        "- 向けなかった範囲の合計: {}。以下の率は、変異を向けた範囲の内の変異だけの割合で、この範囲の中は含まない\n",
+        skipped_text(&skipped)
     );
 
     let _ = writeln!(out, "## 演算子ごと\n");
@@ -432,6 +464,7 @@ mod tests {
     fn sites(source: &str) -> Vec<Site> {
         operators::collect(source)
             .unwrap()
+            .0
             .into_iter()
             .zip(1..)
             .map(|(mutation, id)| Site {
@@ -454,7 +487,11 @@ mod tests {
         render(&Input {
             package: "p",
             test_target: "checks",
-            files: &[("src/a.rs".to_string(), sites.len())],
+            files: &[FileTarget {
+                file: "src/a.rs".to_string(),
+                mutations: sites.len(),
+                skipped: operators::collect(source).unwrap().1,
+            }],
             sites: &sites,
             verdicts: &verdicts,
             entries,
@@ -551,5 +588,32 @@ mod tests {
             "{shown}"
         );
         assert!(shown.chars().count() < 200, "{shown}");
+    }
+    #[test]
+    fn the_target_section_counts_the_ranges_that_got_no_mutation() {
+        let source = r#"
+const fn k() -> u32 { 1 + 1 }
+const LIMIT: u32 = 3 + 4;
+static NAME: &str = "x";
+pub fn f(a: i32) -> i32 { println!("{}", a + 1); let v = vec![a * 2]; a + v[0] }
+#[cfg(test)]
+mod tests { fn t() { assert!(1 + 1 == 2); } }
+#[test]
+fn u() { assert!(1 + 1 == 2); }
+"#;
+        let out = report(source, &[]);
+        let line = |prefix: &str| out.lines().find(|l| l.starts_with(prefix)).unwrap();
+        assert_eq!(
+            line("- src/a.rs:"),
+            "- src/a.rs: 変異 2 個 (向けなかった範囲: `const fn` の本体 1 個、マクロの引数 2 個、`const`・`static` 2 個、`#[test]`・`#[cfg(test)]` 2 個)"
+        );
+        assert!(
+            line("- 向けなかった範囲の合計:").contains("マクロの引数 2 個、`const`・`static` 2 個"),
+            "{out}"
+        );
+        assert!(
+            out.contains("以下の率は、変異を向けた範囲の内の変異だけの割合"),
+            "{out}"
+        );
     }
 }

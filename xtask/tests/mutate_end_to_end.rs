@@ -85,6 +85,10 @@ fn detected_and_surviving_mutations_are_counted() {
         "{out}"
     );
     assert!(out.contains("| 合計 | 25 | 17 | 3 | 3 | 2 |"), "{out}");
+    assert!(
+        out.contains("- src/calc.rs: 変異 21 個 (向けなかった範囲: `const fn` の本体 0 個、マクロの引数 0 個、"),
+        "{out}"
+    );
     assert!(out.contains("全体: 78.3% (18 / 23)"), "{out}");
     assert!(
         out.contains("名前に `g2` を含むテストが捕まえた変異: 11 個"),
