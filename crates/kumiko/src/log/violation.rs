@@ -70,7 +70,9 @@ fn skeleton(node: &Node) -> Skeleton<'_> {
         | Op::ReverseMap(_)
         | Op::SumBy { .. }
         | Op::SumKeys(_)
-        | Op::FirstMatch(_) => Skeleton::Leaf,
+        | Op::FirstMatch(_)
+        | Op::OwnKey
+        | Op::MultisetClass(_) => Skeleton::Leaf,
     }
 }
 

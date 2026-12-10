@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use kumiko::spec::vocabulary::{
-    AggregateOp, Atom, BinaryOp, Comparison, MatchTest, Node, Op, SelectedValues, UnaryOp,
+    AggregateOp, Atom, BinaryOp, Comparison, MatchTest, Node, Op, SelectedValues, Selection,
+    UnaryOp,
 };
 
 fn comparison_word(comparison: Comparison) -> &'static str {
@@ -85,18 +86,7 @@ pub fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'stati
             "MatrixLookup"
         }
         Op::Aggregate(op, selection) => {
-            let selected = match &selection.values {
-                SelectedValues::Column(values) => {
-                    collect_words(values, words);
-                    "Select(Column)"
-                }
-                SelectedValues::MatrixRow { matrix: _, row } => {
-                    collect_words(row, words);
-                    "Select(MatrixRow)"
-                }
-            };
-            words.insert(selected);
-            collect_words(&selection.keys, words);
+            collect_selection(selection, words);
             match op {
                 AggregateOp::Sum => "Aggregate(Sum)",
                 AggregateOp::Max => "Aggregate(Max)",
@@ -140,12 +130,32 @@ pub fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'stati
             }
             "FirstMatch"
         }
+        Op::OwnKey => "OwnKey",
+        Op::MultisetClass(selection) => {
+            collect_selection(selection, words);
+            "MultisetClass"
+        }
     };
     words.insert(word);
     word
 }
 
-pub const EVERY_WORD: [&str; 60] = [
+fn collect_selection(selection: &Selection, words: &mut BTreeSet<&'static str>) {
+    let selected = match &selection.values {
+        SelectedValues::Column(values) => {
+            collect_words(values, words);
+            "Select(Column)"
+        }
+        SelectedValues::MatrixRow { matrix: _, row } => {
+            collect_words(row, words);
+            "Select(MatrixRow)"
+        }
+    };
+    words.insert(selected);
+    collect_words(&selection.keys, words);
+}
+
+pub const EVERY_WORD: [&str; 62] = [
     "Literal(Int)",
     "Literal(Real)",
     "Literal(Bool)",
@@ -206,4 +216,6 @@ pub const EVERY_WORD: [&str; 60] = [
     "Where(Greater)",
     "Where(GreaterEqual)",
     "Where(Member)",
+    "OwnKey",
+    "MultisetClass",
 ];

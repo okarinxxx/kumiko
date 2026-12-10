@@ -92,7 +92,7 @@ pub use evaluate::{
 };
 pub use expr::{
     ConstantHandle, DecisionHandle, Expr, Operand, Partition, Quantity, QuantityHandle, Role,
-    Table, Unnamed, if_else, literal,
+    Table, Unnamed, if_else, literal, own_key,
 };
 pub use key::{Key, KeySet};
 pub use model::{

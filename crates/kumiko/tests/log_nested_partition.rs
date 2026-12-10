@@ -214,7 +214,7 @@ fn mentions(body: &str, name: &str) -> bool {
 /// 式が参照する量の位置 (宣言の順)。
 fn referenced_quantities(node: &Node, found: &mut BTreeSet<usize>) {
     match &node.op {
-        Op::Literal(_) | Op::Constant(_) | Op::Decision(_) | Op::ReverseMap(_) => {}
+        Op::Literal(_) | Op::Constant(_) | Op::Decision(_) | Op::ReverseMap(_) | Op::OwnKey => {}
         Op::Quantity(id) => {
             found.insert(id.index());
         }
@@ -240,7 +240,7 @@ fn referenced_quantities(node: &Node, found: &mut BTreeSet<usize>) {
             referenced_quantities(row, found);
             referenced_quantities(column, found);
         }
-        Op::Aggregate(_, selection) => {
+        Op::Aggregate(_, selection) | Op::MultisetClass(selection) => {
             match &selection.values {
                 SelectedValues::Column(values) => referenced_quantities(values, found),
                 SelectedValues::MatrixRow { row, .. } => referenced_quantities(row, found),

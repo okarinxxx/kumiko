@@ -194,6 +194,13 @@ pub enum Op {
     /// 全ての条件に合う最初の行 (行のキーが最小のもの) のキー。合う行が無ければ値無し。
     /// 行のキー空間は、節の値の型が持つ。
     FirstMatch(Vec<MatchCondition>),
+    /// 定義域のキーそのもの。キー k の値は k。
+    OwnKey,
+    /// 選んだ値の多重集合が等しいキーのうち、最小のもの。
+    ///
+    /// キー k の値は、多重集合 `{値[j] : j ∈ 集合[g]}` が k のものと等しい最小の g。
+    /// 値無しも 1 つの値に数える。k 自身が合うので、値無しは無い。
+    MultisetClass(Selection),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -308,7 +315,8 @@ impl Op {
             | Self::Constant(_)
             | Self::Decision(_)
             | Self::Quantity(_)
-            | Self::ReverseMap(_) => {}
+            | Self::ReverseMap(_)
+            | Self::OwnKey => {}
             Self::Unary(_, operand) | Self::SumKeys(operand) => visit(operand),
             Self::Binary(_, lhs, rhs) => {
                 visit(lhs);
@@ -331,7 +339,7 @@ impl Op {
                 visit(row);
                 visit(column);
             }
-            Self::Aggregate(_, selection) => {
+            Self::Aggregate(_, selection) | Self::MultisetClass(selection) => {
                 match &selection.values {
                     SelectedValues::Column(values) => visit(values),
                     SelectedValues::MatrixRow { row, .. } => visit(row),

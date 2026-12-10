@@ -222,6 +222,8 @@ impl<'a> Walker<'a> {
                 Ok(sum)
             }
             Op::FirstMatch(conditions) => self.first_match(node, conditions, k),
+            Op::OwnKey => Ok(Val::Key(k)),
+            Op::MultisetClass(selection) => self.multiset_class(selection, k),
         }
     }
 
@@ -484,6 +486,37 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// 選んだ値の多重集合が `k` のものと等しい、最小のキー。
+    ///
+    /// 読んだ値の記録に残すのは、`k` と、見つけた代表の 2 つのキーで選んだ値だけである。
+    fn multiset_class(&mut self, selection: &Selection, k: usize) -> Step<Val> {
+        let own = self.select(selection, k)?;
+        let outer = self.reads.take();
+        let mut found = Ok(k);
+        for g in 0..k {
+            let same = self
+                .select(selection, g)
+                .and_then(|other| same_multiset(&own, &other));
+            match same {
+                Ok(false) => {}
+                Ok(true) => {
+                    found = Ok(g);
+                    break;
+                }
+                Err(fault) => {
+                    found = Err(fault);
+                    break;
+                }
+            }
+        }
+        self.reads = outer;
+        let class = found?;
+        if class != k && self.reads.is_some() {
+            self.select(selection, class)?;
+        }
+        Ok(Val::Key(class))
+    }
+
     fn first_match(&mut self, node: &Node, conditions: &[MatchCondition], k: usize) -> Step<Val> {
         let Some(row_space) = node.value.key_type() else {
             return broken("行のキー空間が無い FirstMatch");
@@ -644,6 +677,39 @@ fn ordering(lhs: &Val, rhs: &Val) -> Step<Ordering> {
         (Val::Key(lhs), Val::Key(rhs)) => Ok(lhs.cmp(rhs)),
         _ => broken("比べる値の型が合わない"),
     }
+}
+
+/// 値無しも 1 つの値として、2 つの値が等しいか。
+fn same_value(lhs: &Val, rhs: &Val) -> Step<bool> {
+    match (lhs, rhs) {
+        (Val::Absent, Val::Absent) => Ok(true),
+        (Val::Absent, _) | (_, Val::Absent) => Ok(false),
+        (lhs, rhs) => Ok(ordering(lhs, rhs)? == Ordering::Equal),
+    }
+}
+
+/// 選んだ値の 2 つの並びが、多重集合として等しいか (同じ値が同じ個数ずつある)。
+fn same_multiset(lhs: &[(usize, Val)], rhs: &[(usize, Val)]) -> Step<bool> {
+    if lhs.len() != rhs.len() {
+        return Ok(false);
+    }
+    let mut unmatched: Vec<&Val> = rhs.iter().map(|(_, value)| value).collect();
+    for (_, value) in lhs {
+        let mut position = None;
+        for (index, other) in unmatched.iter().enumerate() {
+            if same_value(value, other)? {
+                position = Some(index);
+                break;
+            }
+        }
+        match position {
+            Some(index) => {
+                unmatched.swap_remove(index);
+            }
+            None => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 fn compare(comparison: Comparison, lhs: &Val, rhs: &Val) -> Step<bool> {

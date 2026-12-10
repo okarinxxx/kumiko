@@ -7,7 +7,7 @@ use kumiko::name;
 use kumiko::spec::vocabulary::{BaseType, BinaryOp, DomainType, KeyType, Op, PlainType, ValueType};
 use kumiko::spec::{
     Expr, Key, KeySet, Name, Quantity, Scalar, Spec, SpecBuilder, SpecError, Where, first_match,
-    if_else, literal, select,
+    if_else, literal, own_key, select,
 };
 
 mod words;
@@ -150,6 +150,12 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
         spec.define(name!("相性の和"), jobs_of.pairwise_sum(&cost))?;
     let _: Quantity<Key<Machine>, i64> =
         spec.define(name!("群ごとの負荷"), load.sum_by(&machine_of_job))?;
+    let load_class: Quantity<Key<Machine>, Key<Machine>> =
+        spec.define(name!("負荷の型"), select(&load, &jobs_of).multiset_class())?;
+    let _: Quantity<Scalar, i64> = spec.define(
+        name!("型ごとに 1 回の和"),
+        if_else(load_class.eq(own_key()), &machine_load, 0).sum_all_keys(),
+    )?;
     let total: Quantity<Scalar, i64> = spec.define(name!("負荷の総和"), load.sum_all_keys())?;
     let _: Quantity<Scalar, Key<Job>> =
         spec.define(name!("キーのリテラル"), literal(Key::<Job>::new(1)))?;
@@ -316,6 +322,16 @@ fn declared_expressions_carry_their_domain_and_value_type() {
             plain(BaseType::Int, false),
         ),
         (
+            "負荷の型",
+            keys::<Machine>(),
+            plain(key::<Machine>(), false),
+        ),
+        (
+            "型ごとに 1 回の和",
+            DomainType::Scalar,
+            plain(BaseType::Int, false),
+        ),
+        (
             "負荷の総和",
             DomainType::Scalar,
             plain(BaseType::Int, false),
@@ -471,6 +487,8 @@ fn every_way_to_write_an_operation_builds_its_own_word() {
         "PairwiseSum": jobs_of.pairwise_sum(&cost);
         "SumBy": int.sum_by(&machine_of);
         "SumKeys": int.sum_all_keys();
+        "OwnKey": own_key::<Job>();
+        "MultisetClass": select(&int, &jobs_of).multiset_class(), select(cost.row(jobs_of.first()), &jobs_of).multiset_class();
         "FirstMatch": first_match([Where::eq(jobs_of.size(), &int)]), first_match([Where::member(&machine_of, &allowed)]);
         "Literal(Int)": literal::<Scalar, _>(1);
         "Literal(Real)": literal::<Scalar, _>(1.5);

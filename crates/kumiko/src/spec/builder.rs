@@ -690,7 +690,7 @@ impl SpecBuilder {
                 self.check_owner(decl, decision.owner())
             }
             Op::Quantity(quantity) => self.check_owner(decl, quantity.owner()),
-            Op::Aggregate(_, selection) => match &selection.values {
+            Op::Aggregate(_, selection) | Op::MultisetClass(selection) => match &selection.values {
                 SelectedValues::MatrixRow { matrix, .. } => self.check_owner(decl, matrix.owner()),
                 SelectedValues::Column(_) => Ok(()),
             },
@@ -702,7 +702,8 @@ impl SpecBuilder {
             | Op::If { .. }
             | Op::Lookup { .. }
             | Op::SumBy { .. }
-            | Op::SumKeys(_) => Ok(()),
+            | Op::SumKeys(_)
+            | Op::OwnKey => Ok(()),
         }
     }
 }

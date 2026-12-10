@@ -139,6 +139,13 @@ pub fn literal<D: Domain, T: Base>(value: T) -> Expr<D, T> {
     Expr::new(Op::Literal(value.into_atom()))
 }
 
+/// 定義域のキーそのものを値に持つ式。キー k の値は k。値無しは無い。
+///
+/// 「群の代表が自分である」のような条件を、`代表.eq(own_key())` と書くのに使う。
+pub fn own_key<K: 'static>() -> Expr<Key<K>, Key<K>> {
+    Expr::new(Op::OwnKey)
+}
+
 /// 条件で値を選ぶ。採った側だけを評価する。
 ///
 /// 条件は `bool` の式で、値無しになりうる式は受けない (値無しの読み方を `value_or(false)` で書く)。
