@@ -100,12 +100,9 @@ impl<'s> Renderer<'s> {
     pub(super) fn render_declared(&mut self, node: &Node) -> Rendered {
         match node.domain {
             DomainType::Scalar => self.render(node, &Rendered::atom(String::new())),
-            DomainType::Keys(key) => {
-                let variable = self.bind(Some(key));
-                let rendered = self.render(node, &Rendered::atom(variable));
-                self.scope.pop();
-                rendered
-            }
+            DomainType::Keys(key) => self.bound(Some(key), |this, variable| {
+                this.render(node, &Rendered::atom(variable))
+            }),
         }
     }
 
@@ -124,15 +121,17 @@ impl<'s> Renderer<'s> {
         self.notations.insert(notation);
     }
 
-    /// キー空間の名前の変数を作って、外の変数と同じなら `′` を足す。使い終わったら `scope.pop()` する。
-    fn bind(&mut self, key: Option<KeyType>) -> String {
-        let base = key.map_or_else(|| "要素".to_owned(), |key| space_name(self.spec, key));
+    /// キー空間の名前の変数を束縛して、`body` を描く。外の変数と同じ名前なら `′` を足す。
+    fn bound<T>(&mut self, key: Option<KeyType>, body: impl FnOnce(&mut Self, &str) -> T) -> T {
+        let base = self.rows_name(key);
         let name = (0..)
             .map(|count| primed(&base, count))
             .find(|candidate| !self.scope.contains(candidate))
             .unwrap_or_else(|| base.clone());
         self.scope.push(name.clone());
-        name
+        let drawn = body(self, &name);
+        self.scope.pop();
+        drawn
     }
 
     fn indexed(&mut self, name: String, domain: DomainType, at: &Rendered) -> Rendered {
@@ -205,15 +204,15 @@ impl<'s> Renderer<'s> {
                     .constants()
                     .get(costs.index())
                     .map(|decl| decl.rows);
-                let first = self.bind(element);
-                let second = self.bind(element);
-                self.scope.pop();
-                self.scope.pop();
-                Rendered::atom(format!(
-                    "Σ{{ {}[{first}][{second}] : {first} < {second}、{first}, {second} ∈ {} }}",
-                    constant_name(self.spec, *costs),
-                    keys.text
-                ))
+                let costs = constant_name(self.spec, *costs);
+                self.bound(element, |this, first| {
+                    this.bound(element, |_, second| {
+                        Rendered::atom(format!(
+                            "Σ{{ {costs}[{first}][{second}] : {first} < {second}、{first}, {second} ∈ {} }}",
+                            keys.text
+                        ))
+                    })
+                })
             }
             Op::ReverseMap(id) => {
                 self.note(Notation::ReverseMap);
@@ -223,29 +222,29 @@ impl<'s> Renderer<'s> {
             Op::SumBy { values, groups } => {
                 self.note(Notation::SumBy);
                 let rows = rows_of(values);
-                let variable = self.bind(rows);
-                let value = self.render(values, &Rendered::atom(variable.clone()));
-                let group = self.render(groups, &Rendered::atom(variable.clone()));
-                self.scope.pop();
-                Rendered::atom(format!(
-                    "Σ{{ {} : {variable} ∈ 全 {}、{} = {} }}",
-                    value.text,
-                    self.rows_name(rows),
-                    group.wrapped(group.prec <= Prec::Compare),
-                    at.wrapped(at.prec <= Prec::Compare)
-                ))
+                self.bound(rows, |this, variable| {
+                    let value = this.render(values, &Rendered::atom(variable));
+                    let group = this.render(groups, &Rendered::atom(variable));
+                    Rendered::atom(format!(
+                        "Σ{{ {} : {variable} ∈ 全 {}、{} = {} }}",
+                        value.text,
+                        this.rows_name(rows),
+                        group.wrapped(group.prec <= Prec::Compare),
+                        at.wrapped(at.prec <= Prec::Compare)
+                    ))
+                })
             }
             Op::SumKeys(values) => {
                 self.note(Notation::SumKeys);
                 let rows = rows_of(values);
-                let variable = self.bind(rows);
-                let value = self.render(values, &Rendered::atom(variable.clone()));
-                self.scope.pop();
-                Rendered::atom(format!(
-                    "Σ{{ {} : {variable} ∈ 全 {} }}",
-                    value.text,
-                    self.rows_name(rows)
-                ))
+                self.bound(rows, |this, variable| {
+                    let value = this.render(values, &Rendered::atom(variable));
+                    Rendered::atom(format!(
+                        "Σ{{ {} : {variable} ∈ 全 {} }}",
+                        value.text,
+                        this.rows_name(rows)
+                    ))
+                })
             }
             Op::FirstMatch(conditions) => self.first_match(node, conditions, at),
         }
@@ -391,23 +390,6 @@ impl<'s> Renderer<'s> {
 
     fn aggregate(&mut self, op: AggregateOp, selection: &Selection, at: &Rendered) -> Rendered {
         let keys = self.render(&selection.keys, at);
-        let element = self.element_space(&selection.values);
-        let variable = self.bind(element);
-        let value = match &selection.values {
-            SelectedValues::Column(values) => {
-                self.render(values, &Rendered::atom(variable.clone()))
-            }
-            SelectedValues::MatrixRow { matrix, row } => {
-                self.note(Notation::Index);
-                let row = self.render(row, at);
-                Rendered::atom(format!(
-                    "{}[{}][{variable}]",
-                    constant_name(self.spec, *matrix),
-                    row.text
-                ))
-            }
-        };
-        self.scope.pop();
         let (notation, head, over_condition) = match op {
             AggregateOp::Sum => (Notation::Sum, "Σ", false),
             AggregateOp::Max => (Notation::MaxOver, "max", false),
@@ -422,12 +404,26 @@ impl<'s> Renderer<'s> {
             AggregateOp::Union => (Notation::Union, "⋃", false),
         };
         self.note(notation);
-        let text = if over_condition {
-            format!("{head}{{ {variable} ∈ {} : {} }}", keys.text, value.text)
-        } else {
-            format!("{head}{{ {} : {variable} ∈ {} }}", value.text, keys.text)
-        };
-        Rendered::atom(text)
+        let element = self.element_space(&selection.values);
+        self.bound(element, |this, variable| {
+            let value = match &selection.values {
+                SelectedValues::Column(values) => this.render(values, &Rendered::atom(variable)),
+                SelectedValues::MatrixRow { matrix, row } => {
+                    this.note(Notation::Index);
+                    let row = this.render(row, at);
+                    Rendered::atom(format!(
+                        "{}[{}][{variable}]",
+                        constant_name(this.spec, *matrix),
+                        row.text
+                    ))
+                }
+            };
+            Rendered::atom(if over_condition {
+                format!("{head}{{ {variable} ∈ {} : {} }}", keys.text, value.text)
+            } else {
+                format!("{head}{{ {} : {variable} ∈ {} }}", value.text, keys.text)
+            })
+        })
     }
 
     /// 選んだ値の要素のキー空間。値が行列の行なら、行列の列のキー空間。
@@ -453,31 +449,31 @@ impl<'s> Renderer<'s> {
     ) -> Rendered {
         self.note(Notation::FirstMatch);
         let rows = node.value.key_type();
-        let variable = self.bind(rows);
-        let mut parts = Vec::with_capacity(conditions.len());
-        for condition in conditions {
-            self.note(Notation::Index);
-            let input = self.render(&condition.input, at);
-            let input = input.wrapped(input.prec <= Prec::Compare);
-            let column = format!("{}[{variable}]", constant_name(self.spec, condition.column));
-            parts.push(match condition.test {
-                MatchTest::Compare(comparison) => {
-                    self.note(Notation::Compare);
-                    format!("{input} {} {column}", symbol(comparison))
-                }
-                MatchTest::Member => {
-                    self.note(Notation::Member);
-                    format!("{input} ∈ {column}")
-                }
-            });
-        }
-        self.scope.pop();
-        let head = format!("最初{{ {variable} ∈ 全 {}", self.rows_name(rows));
-        if parts.is_empty() {
-            Rendered::atom(format!("{head} }}"))
-        } else {
-            Rendered::atom(format!("{head} : {} }}", parts.join("、")))
-        }
+        self.bound(rows, |this, variable| {
+            let mut parts = Vec::with_capacity(conditions.len());
+            for condition in conditions {
+                this.note(Notation::Index);
+                let input = this.render(&condition.input, at);
+                let input = input.wrapped(input.prec <= Prec::Compare);
+                let column = format!("{}[{variable}]", constant_name(this.spec, condition.column));
+                parts.push(match condition.test {
+                    MatchTest::Compare(comparison) => {
+                        this.note(Notation::Compare);
+                        format!("{input} {} {column}", symbol(comparison))
+                    }
+                    MatchTest::Member => {
+                        this.note(Notation::Member);
+                        format!("{input} ∈ {column}")
+                    }
+                });
+            }
+            let head = format!("最初{{ {variable} ∈ 全 {}", this.rows_name(rows));
+            if parts.is_empty() {
+                Rendered::atom(format!("{head} }}"))
+            } else {
+                Rendered::atom(format!("{head} : {} }}", parts.join("、")))
+            }
+        })
     }
 }
 
