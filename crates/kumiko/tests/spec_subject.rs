@@ -345,7 +345,7 @@ impl References {
 
     fn collect(&mut self, node: &Node) {
         match &node.op {
-            Op::Literal(_) => {}
+            Op::Literal(_) | Op::OwnKey => {}
             Op::Constant(constant) => self.constants.push(*constant),
             Op::Decision(decision) | Op::ReverseMap(decision) => self.decisions.push(*decision),
             Op::Quantity(quantity) => self.quantities.push(*quantity),
@@ -376,7 +376,7 @@ impl References {
                 self.collect(row);
                 self.collect(column);
             }
-            Op::Aggregate(_, selection) => {
+            Op::Aggregate(_, selection) | Op::MultisetClass(selection) => {
                 match &selection.values {
                     SelectedValues::Column(values) => self.collect(values),
                     SelectedValues::MatrixRow { matrix, row } => {

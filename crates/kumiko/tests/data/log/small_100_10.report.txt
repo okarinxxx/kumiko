@@ -1,0 +1,42 @@
+解の報告
+実行可能: いいえ (違反 1 件、制約 1 本)
+
+== 目的 ==
+目的関数値 = 59440.47144109499
+volume: 1.0 × 7322.360000000001 = 7322.360000000001
+setup: 0.01 × 99.0 = 0.99
+surplus: 9.660190792725558 × 528.0 = 5100.580738559094
+length_shortage: 483.0095396362779 × 97.34081181489893 = 47016.540702535895
+
+== 制約 ==
+vp_single_order_with_type: 違反 1 / 101
+sp_no_conflict: 違反 0 / 101
+sp_has_defray_row: 違反 0 / 101
+sp_weight_within_defray: 違反 0 / 101
+sp_length_within_defray: 違反 0 / 101
+sp_width_in_order_range: 違反 0 / 101
+sp_weight_within_order: 違反 0 / 101
+sp_alloys_at_most_two: 違反 0 / 101
+usp_no_conflict: 違反 0 / 101
+usp_has_orders: 違反 0 / 101
+vp_has_usplen_row: 違反 0 / 101
+usp_length_within_max: 違反 0 / 101
+usp_single_sp: 違反 0 / 101
+usp_alloys_at_most_two: 違反 0 / 101
+slab_no_conflict: 違反 0 / 101
+slab_usp_count_within_limit: 違反 0 / 101
+slab_has_furnace_row: 違反 0 / 101
+slab_length_within_furnace: 違反 0 / 101
+slab_width_in_order_range: 違反 0 / 101
+slab_alloys_at_most_two: 違反 0 / 101
+slab_weight_within_furnace: 違反 0 / 101
+
+== 違反 ==
+vp_single_order_with_type: 違反 1 件
+  キー: VP#0
+vp_single_order_with_type[VP#0] が成り立たない
+  式: ¬(vp_product_count[VP#0] > 0 ∧ ¬(vp_single_order[VP#0] ∧ 有値(vp_vo_type[VP#0])))
+  判定 (評価の順):
+    vp_product_count[VP#0] > 0 は 真 (左辺 2、右辺 0、左辺 − 右辺 = 2)
+    vp_single_order[VP#0] は 偽
+  読んだ値: vp_product_count[VP#0] = 2、vp_single_order[VP#0] = 偽
