@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/kumiko", "xtask"]
+members = ["crates/kumiko", "evaluators/nested-partition", "xtask"]
 resolver = "3"
 
 [workspace.package]
