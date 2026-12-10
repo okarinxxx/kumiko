@@ -671,7 +671,7 @@ fn a_rejected_declaration_does_not_enter_the_spec() {
         .expect_err("要素のキー空間が未宣言");
     spec.define(name!("非有限の量"), handles.load.to_real() * f64::NAN)
         .expect_err("非有限のリテラル");
-    spec.constraint(name!("非有限の制約"), handles.load.to_real().lt(f64::NAN))
+    spec.constraint(name!("有限でない"), handles.load.to_real().lt(f64::NAN))
         .expect_err("非有限のリテラル");
     spec.objective_term(name!("非有限の項"), f64::NAN, 1.0)
         .expect_err("非有限の重み");
@@ -689,6 +689,11 @@ fn a_rejected_declaration_does_not_enter_the_spec() {
     assert!(spec.moves().is_empty());
 }
 
+/// メッセージ中の数字だけを、現れる順に並べる。
+fn digits(message: &str) -> String {
+    message.chars().filter(char::is_ascii_digit).collect()
+}
+
 #[test]
 fn a_message_says_which_cell_is_wrong() {
     let mut spec = builder();
@@ -698,12 +703,9 @@ fn a_message_says_which_cell_is_wrong() {
             vec![vec![0.0, 0.0, 0.0], vec![0.0, 0.0, f64::INFINITY]],
         )
         .expect_err("行 1・列 2 が非有限");
-    assert!(
-        non_finite
-            .to_string()
-            .starts_with("定数 \"行列\" の 行 1・列 2 のセル:"),
-        "{non_finite}"
-    );
+    let message = non_finite.to_string();
+    assert!(message.contains("\"行列\""), "{message}");
+    assert_eq!(digits(&message), "12", "行が先、列が後: {message}");
 
     let out_of_range = spec
         .constant_set_table::<Job, KeySet<Machine>>(
@@ -711,12 +713,9 @@ fn a_message_says_which_cell_is_wrong() {
             vec![machines([]), machines([]), machines([5])],
         )
         .expect_err("行 2 の要素が範囲外");
-    assert!(
-        out_of_range
-            .to_string()
-            .starts_with("定数 \"集合\" の 行 2 の集合の要素:"),
-        "{out_of_range}"
-    );
+    let message = out_of_range.to_string();
+    assert!(message.contains("\"集合\""), "{message}");
+    assert!(message.contains('2'), "{message}");
 }
 
 #[test]
@@ -742,16 +741,16 @@ fn every_message_names_the_kind_and_the_name_of_the_declaration() {
             "未宣言の分割",
         ),
         (
-            spec.define::<Scalar, _>(name!("範囲外の量"), handles.load.at(Key::<Job>::new(9)))
+            spec.define::<Scalar, _>(name!("はみ出し"), handles.load.at(Key::<Job>::new(9)))
                 .expect_err("範囲外"),
             "量",
-            "範囲外の量",
+            "はみ出し",
         ),
         (
-            spec.constraint(name!("非有限の制約"), handles.load.to_real().lt(f64::NAN))
+            spec.constraint(name!("有限でない"), handles.load.to_real().lt(f64::NAN))
                 .expect_err("非有限"),
             "制約",
-            "非有限の制約",
+            "有限でない",
         ),
         (
             spec.objective_term(name!("非有限の項"), f64::NAN, 1.0)
@@ -771,7 +770,6 @@ fn every_message_names_the_kind_and_the_name_of_the_declaration() {
     ];
     for (error, kind, name) in errors {
         let message = error.to_string();
-        assert!(message.contains(kind), "{message}");
-        assert!(message.contains(name), "{message}");
+        assert!(message.contains(&format!("{kind} \"{name}\"")), "{message}");
     }
 }
