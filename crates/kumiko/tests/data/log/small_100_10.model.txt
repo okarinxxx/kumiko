@@ -1,0 +1,286 @@
+モデル定義のログ
+キー空間 12 個、定数 52 個、決定変数 4 個、量 118 個、制約 21 本、目的の項 4 個、手 22 種類
+
+== キー空間 ==
+製品: 100 個
+VP: 101 個
+SP: 101 個
+USP: 101 個
+スラブ: 101 個
+注文: 10 個
+取り数の行: 30 個
+合金: 4 個
+切り揃えの行: 68 個
+「USP 長さの行」: 68 個
+炉の行: 27 個
+本数の行: 30 個
+
+== 定数 ==
+order_of_product[製品]: 注文、100 個、10 種類
+aim_length[注文]: 実数、10 個、最小 1535.0641862704113、最大 3721.0507811392727
+aim_thick[注文]: 実数、10 個、最小 3.0、最大 6.0
+thick_tol[注文]: 実数、10 個、最小 0.11537526027126513、最大 0.4845727473164617
+gravity[注文]: 実数、10 個、最小 2.6594248947445314、最大 2.74413451971584
+heat_shrink[注文]: 実数、10 個、最小 10.012159102596065、最大 29.33458314335857
+spare_length[注文]: 実数、10 個、最小 52.92819535397256、最大 188.89236287449626
+blade[注文]: 実数、10 個、全て 10.0
+length_lo[注文]: 実数、10 個、最小 1619.3531928673558、最大 2310.1797910034716
+length_up[注文]: 実数、10 個、最小 4965.8854846908625、最大 7197.408735602085
+weight_up[注文]: 実数、10 個、最小 2634.1797904669816、最大 3819.4268814481766
+order_usp_length_min[注文]: 実数、10 個、最小 3046.88611620562、最大 4860.676308577045
+alloy[注文]: 合金、10 個、3 種類
+width_lo[注文]: 整数、10 個、全て 600
+width_up[注文]: 整数、10 個、最小 3707、最大 3969
+hot_width_lo[注文]: 整数、10 個、全て 600
+hot_width_up[注文]: 整数、10 個、最小 3748、最大 3960
+face_cut[注文]: 整数、10 個、最小 1、最大 7
+demand[注文]: 整数、10 個、全て 10
+one_sp[注文]: 真偽、10 個、真 1 個、偽 9 個
+enter_side_up[注文]: 真偽、10 個、真 0 個、偽 10 個
+cant_sp[注文][注文]: 整数、100 個、最小 0、最大 1
+cant_usp[注文][注文]: 整数、100 個、最小 0、最大 1
+cant_slab[注文][注文]: 整数、100 個、全て 0
+align_thick[注文][注文]: 実数?、100 個、最小 0.11768276547669043、最大 0.5039556572091202、値無し 74 個
+align_width[注文][注文]: 実数?、100 個、最小 0.11768276547669043、最大 0.5039556572091202、値無し 84 個
+align_length[注文][注文]: 実数?、100 個、最小 0.11768276547669043、最大 0.5039556572091202、値無し 76 個
+vo_order[取り数の行]: 注文、30 個、10 種類
+vo_joutori[取り数の行]: 整数、30 個、最小 1、最大 3
+vo_hot_width[取り数の行][注文]: 整数?、300 個、最小 640、最大 3640、値無し 252 個
+defray_orders[切り揃えの行]: 注文 の集合、68 個、要素数 最小 2、最大 3
+defray_width_lo[切り揃えの行]: 整数、68 個、最小 600、最大 3800
+defray_width_up[切り揃えの行]: 整数、68 個、最小 800、最大 4000
+defray_length_max[切り揃えの行]: 実数、68 個、最小 4031.8998873746204、最大 6391.356806899159
+defray_weight_max[切り揃えの行]: 実数、68 個、最小 2008.1946831625369、最大 3497.657653509607
+defray_sp_length_min[切り揃えの行][注文]: 実数?、680 個、最小 1502.0400520265848、最大 2499.691267239465、値無し 63 個
+usplen_orders[「USP 長さの行」]: 注文 の集合、68 個、要素数 最小 0、最大 4
+usplen_width_lo[「USP 長さの行」]: 整数、68 個、最小 600、最大 3800
+usplen_width_up[「USP 長さの行」]: 整数、68 個、最小 800、最大 4000
+usplen_normal[「USP 長さの行」]: 整数、68 個、最小 6443、最大 11989
+usplen_single[「USP 長さの行」]: 整数、68 個、最小 7207、最大 12798
+furnace_thick_lo[炉の行]: 整数、27 個、最小 300、最大 500
+furnace_thick_up[炉の行]: 整数、27 個、最小 400、最大 600
+furnace_width_lo[炉の行]: 整数、27 個、最小 600、最大 3800
+furnace_width_up[炉の行]: 整数、27 個、最小 1000、最大 4200
+furnace_length_lo[炉の行]: 整数、27 個、全て 3000
+furnace_length_up[炉の行]: 整数、27 個、最小 6594、最大 9538
+furnace_weight_up[炉の行]: 実数、27 個、最小 25017.698037650876、最大 39454.98760122755
+count_alloys[本数の行]: 合金 の集合?、30 個、要素数 全て 1、値無し 6 個
+count_width_lo[本数の行]: 整数?、30 個、最小 600、最大 3400、値無し 5 個
+count_width_up[本数の行]: 整数?、30 個、最小 1300、最大 4100、値無し 5 個
+count_limit[本数の行]: 整数、30 個、最小 1、最大 3
+
+== 決定変数 ==
+products_of_vps[VP]: 製品 の集合 (製品 を VP へ分割する)
+vps_of_sps[SP]: VP の集合 (VP を SP へ分割する)
+sps_of_usps[USP]: SP の集合 (SP を USP へ分割する)
+usps_of_slabs[スラブ]: USP の集合 (USP を スラブ へ分割する)
+
+== 量 ==
+vp_product_count[VP]: 整数 = |products_of_vps[VP]|
+vp_order[VP]: 注文? = order_of_product[先頭(products_of_vps[VP])]
+vp_single_order[VP]: 真偽 = 全て等しい{ order_of_product[製品] : 製品 ∈ products_of_vps[VP] }
+vp_vo_type[VP]: 取り数の行? = 最初{ 取り数の行 ∈ 全 取り数の行 : vp_order[VP] = vo_order[取り数の行]、vp_product_count[VP] ≤ vo_joutori[取り数の行] }
+vp_live[VP]: 真偽 = 有値(vp_vo_type[VP])
+vp_joutori[VP]: 整数? = vo_joutori[vp_vo_type[VP]]
+sp_orders[SP]: 注文 の集合 = { vp_order[VP] : VP ∈ vps_of_sps[SP] }
+sp_live_vp_count[SP]: 整数 = 個数{ VP ∈ vps_of_sps[SP] : vp_live[VP] }
+sp_live[SP]: 真偽 = sp_live_vp_count[SP] > 0
+usp_vps[USP]: VP の集合 = ⋃{ vps_of_sps[SP] : SP ∈ sps_of_usps[USP] }
+usp_orders[USP]: 注文 の集合 = ⋃{ sp_orders[SP] : SP ∈ sps_of_usps[USP] }
+usp_live_sp_count[USP]: 整数 = 個数{ SP ∈ sps_of_usps[USP] : sp_live[SP] }
+usp_live[USP]: 真偽 = usp_live_sp_count[USP] > 0
+slab_orders[スラブ]: 注文 の集合 = ⋃{ usp_orders[USP] : USP ∈ usps_of_slabs[スラブ] }
+slab_live_usp_count[スラブ]: 整数 = 個数{ USP ∈ usps_of_slabs[スラブ] : usp_live[USP] }
+slab_live[スラブ]: 真偽 = slab_live_usp_count[スラブ] > 0
+slab_of_usp[USP]: スラブ = 含むブロック(usps_of_slabs, USP)
+usp_of_sp[SP]: USP = 含むブロック(sps_of_usps, SP)
+sp_of_vp[VP]: SP = 含むブロック(vps_of_sps, VP)
+sp_slab[SP]: スラブ = slab_of_usp[usp_of_sp[SP]]
+vp_slab[VP]: スラブ = sp_slab[sp_of_vp[VP]]
+vp_width_order[VP]: 注文? = argmin{ align_width[vp_order[VP]][注文] : 注文 ∈ slab_orders[vp_slab[VP]] }
+vp_length_order[VP]: 注文? = argmin{ align_length[vp_order[VP]][注文] : 注文 ∈ slab_orders[vp_slab[VP]] }
+vp_aim_length[VP]: 実数? = aim_length[vp_length_order[VP]]
+vp_hot_width[VP]: 整数? = vo_hot_width[vp_vo_type[VP]][vp_width_order[VP]]
+vp_pieces_per_mm[VP]: 実数? = 実数(vp_joutori[VP]) ÷ vp_aim_length[VP]
+sp_width[SP]: 整数? = max{ vp_hot_width[VP] : VP ∈ vps_of_sps[SP] }
+usp_width[USP]: 整数? = max{ sp_width[SP] : SP ∈ sps_of_usps[USP] }
+slab_hot_width[スラブ]: 整数? = max{ usp_width[USP] : USP ∈ usps_of_slabs[スラブ] }
+usp_slab_hot_width[USP]: 整数? = slab_hot_width[slab_of_usp[USP]]
+sp_slab_hot_width[SP]: 整数? = usp_slab_hot_width[usp_of_sp[SP]]
+vp_slab_hot_width[VP]: 整数? = sp_slab_hot_width[sp_of_vp[VP]]
+slab_face_cut[スラブ]: 整数 = 無ければ(max{ face_cut[注文] : 注文 ∈ slab_orders[スラブ] }, 0)
+slab_thick[スラブ]: 実数 = 実数(500 − 2 × slab_face_cut[スラブ])
+slab_width[スラブ]: 実数 = 無ければ(実数(slab_hot_width[スラブ] + 100), 0.0)
+slab_section_area[スラブ]: 実数 = slab_thick[スラブ] × slab_width[スラブ] ÷ 1000000.0
+slab_thick_int[スラブ]: 整数 = 整数(slab_thick[スラブ])
+slab_width_int[スラブ]: 整数 = 整数(slab_width[スラブ])
+slab_furnace_row[スラブ]: 炉の行? = 最初{ 炉の行 ∈ 全 炉の行 : slab_thick_int[スラブ] ≥ furnace_thick_lo[炉の行]、slab_thick_int[スラブ] < furnace_thick_up[炉の行]、slab_width_int[スラブ] > furnace_width_lo[炉の行]、slab_width_int[スラブ] ≤ furnace_width_up[炉の行] }
+vp_usplen_row[VP]: 「USP 長さの行」? = 最初{ 「USP 長さの行」 ∈ 全 「USP 長さの行」 : vp_order[VP] ∈ usplen_orders[「USP 長さの行」]、vp_slab_hot_width[VP] > usplen_width_lo[「USP 長さの行」]、vp_slab_hot_width[VP] ≤ usplen_width_up[「USP 長さの行」] }
+vp_usplen_normal[VP]: 整数? = usplen_normal[vp_usplen_row[VP]]
+vp_usplen_single[VP]: 整数? = usplen_single[vp_usplen_row[VP]]
+sp_thick_order[SP]: 注文? = argmin{ thick_tol[注文] : 注文 ∈ sp_orders[SP] }
+sp_aim_thick_order[SP]: 注文? = argmin{ align_thick[sp_thick_order[SP]][注文] : 注文 ∈ slab_orders[sp_slab[SP]] }
+sp_thick[SP]: 実数? = aim_thick[sp_aim_thick_order[SP]]
+sp_defray_row[SP]: 切り揃えの行? = 最初{ 切り揃えの行 ∈ 全 切り揃えの行 : sp_thick_order[SP] ∈ defray_orders[切り揃えの行]、sp_slab_hot_width[SP] ≥ defray_width_lo[切り揃えの行]、sp_slab_hot_width[SP] < defray_width_up[切り揃えの行] }
+sp_blade[SP]: 実数? = max{ blade[注文] : 注文 ∈ sp_orders[SP] }
+sp_spare[SP]: 実数? = max{ spare_length[注文] : 注文 ∈ sp_orders[SP] }
+sp_base_length[SP]: 実数? = Σ{ vp_aim_length[VP] : VP ∈ vps_of_sps[SP] } + sp_blade[SP] × 実数(sp_live_vp_count[SP] − 1) + sp_spare[SP]
+sp_filler_vp[SP]: VP? = argmin{ vp_pieces_per_mm[VP] : VP ∈ vps_of_sps[SP] }
+sp_filler_step[SP]: 実数? = vp_aim_length[sp_filler_vp[SP]] + sp_blade[SP]
+sp_length_min[SP]: 実数? = max(max{ length_lo[注文] : 注文 ∈ sp_orders[SP] }, 無ければ(defray_sp_length_min[sp_defray_row[SP]][sp_thick_order[SP]], 0.0))
+sp_length_max[SP]: 実数? = min(無ければ(defray_length_max[sp_defray_row[SP]], 1000000000.0), min{ length_up[注文] : 注文 ∈ sp_orders[SP] })
+sp_gap[SP]: 実数? = (⌈sp_length_min[SP] ÷ 10.0⌉ − 1.0) × 10.0 − sp_base_length[SP]
+sp_room[SP]: 実数? = (sp_length_max[SP] − 10.0 − sp_base_length[SP]) ÷ sp_filler_step[SP]
+sp_vp_copies[SP]: 整数 = 無ければ(整数(min((無ければ(sp_gap[SP] ≥ -1e-6, 偽) ならば ⌊sp_gap[SP] ÷ sp_filler_step[SP] + 1e-6⌋ + 1.0、他は 0.0), max(⌊sp_room[SP] + 1e-6⌋, 0.0))), 0)
+sp_length[SP]: 実数? = ⌈⌈sp_base_length[SP] + 実数(sp_vp_copies[SP]) × sp_filler_step[SP] − 1e-6⌉ ÷ 10.0 − 1e-6⌉ × 10.0
+sp_weight[SP]: 実数? = sp_thick[SP] × 実数(sp_slab_hot_width[SP]) × sp_length[SP] × 2.7 ÷ 1000000.0
+sp_pieces[SP]: 整数 = 無ければ(Σ{ vp_joutori[VP] : VP ∈ vps_of_sps[SP] } + sp_vp_copies[SP] × vp_joutori[sp_filler_vp[SP]], 0)
+sp_pieces_per_mm[SP]: 実数? = 実数(sp_pieces[SP]) ÷ sp_length[SP]
+usp_thick_order[USP]: 注文? = argmin{ thick_tol[注文] : 注文 ∈ usp_orders[USP] }
+usp_aim_thick_order[USP]: 注文? = argmin{ align_thick[usp_thick_order[USP]][注文] : 注文 ∈ slab_orders[slab_of_usp[USP]] }
+usp_thick[USP]: 実数? = aim_thick[usp_aim_thick_order[USP]]
+usp_heat_shrink[USP]: 実数? = max{ heat_shrink[注文] : 注文 ∈ usp_orders[USP] }
+usp_spare[USP]: 実数? = max{ spare_length[注文] : 注文 ∈ usp_orders[USP] }
+usp_length_min[USP]: 実数? = max{ order_usp_length_min[注文] : 注文 ∈ usp_orders[USP] }
+usp_has_enter[USP]: 真偽 = ある{ 注文 ∈ usp_orders[USP] : enter_side_up[注文] }
+usp_one_sp[USP]: 真偽 = ある{ 注文 ∈ usp_orders[USP] : one_sp[注文] }
+usp_rep_order[USP]: 注文? = argmax{ gravity[注文] : 注文 ∈ usp_orders[USP] }
+usp_rep_alloy[USP]: 合金? = alloy[usp_rep_order[USP]]
+usp_length_max_normal[USP]: 整数? = min{ vp_usplen_normal[VP] : VP ∈ usp_vps[USP] }
+usp_length_max_single[USP]: 整数? = min{ vp_usplen_single[VP] : VP ∈ usp_vps[USP] }
+usp_length_max[USP]: 整数? = (usp_has_enter[USP] ならば usp_length_max_normal[USP]、他は max(usp_length_max_normal[USP], usp_length_max_single[USP]))
+usp_base_hot[USP]: 実数? = Σ{ sp_length[SP] : SP ∈ sps_of_usps[USP] } + usp_heat_shrink[USP] × 実数(usp_live_sp_count[USP]) + usp_spare[USP]
+usp_filler_sp[USP]: SP? = argmin{ sp_pieces_per_mm[SP] : SP ∈ sps_of_usps[USP] }
+usp_filler_length[USP]: 実数? = sp_length[usp_filler_sp[USP]]
+usp_per[USP]: 実数? = usp_filler_length[USP] + usp_heat_shrink[USP]
+usp_gap[USP]: 実数? = (usp_one_sp[USP] ならば 0.0、他は usp_length_min[USP] − usp_base_hot[USP])
+usp_room[USP]: 実数? = (実数(usp_length_max[USP]) − usp_base_hot[USP]) ÷ usp_per[USP]
+usp_sp_copies[USP]: 整数 = 無ければ(整数(min((無ければ(usp_gap[USP] > 1e-6, 偽) ならば ⌈usp_gap[USP] ÷ usp_per[USP] − 1e-6⌉、他は 0.0), max(⌊usp_room[USP] + 1e-6⌋, 0.0))), 0)
+usp_length_hot[USP]: 実数? = usp_base_hot[USP] + 実数(usp_sp_copies[USP]) × usp_per[USP]
+usp_length_cold[USP]: 実数? = Σ{ sp_length[SP] : SP ∈ sps_of_usps[USP] } + usp_spare[USP] + 実数(usp_sp_copies[USP]) × usp_filler_length[USP]
+usp_sp_count[USP]: 整数 = usp_live_sp_count[USP] + usp_sp_copies[USP]
+usp_pieces[USP]: 整数? = Σ{ sp_pieces[SP] : SP ∈ sps_of_usps[USP] } + usp_sp_copies[USP] × sp_pieces[usp_filler_sp[USP]]
+usp_cold_volume[USP]: 実数 = 無ければ(実数(usp_slab_hot_width[USP]) × usp_length_cold[USP] × usp_thick[USP] ÷ 1000000.0, 0.0)
+usp_count_row[USP]: 本数の行? = 最初{ 本数の行 ∈ 全 本数の行 : usp_rep_alloy[USP] ∈ count_alloys[本数の行]、usp_slab_hot_width[USP] > count_width_lo[本数の行]、usp_slab_hot_width[USP] < count_width_up[本数の行] }
+usp_count_limit[USP]: 整数? = count_limit[usp_count_row[USP]]
+slab_base_need[スラブ]: 実数 = Σ{ usp_cold_volume[USP] : USP ∈ usps_of_slabs[スラブ] }
+usp_pieces_per_volume[USP]: 実数? = 実数(usp_pieces[USP]) ÷ usp_cold_volume[USP]
+slab_filler_usp[スラブ]: USP? = argmin{ usp_pieces_per_volume[USP] : USP ∈ usps_of_slabs[スラブ] }
+slab_count_limit[スラブ]: 整数? = min{ usp_count_limit[USP] : USP ∈ usps_of_slabs[スラブ] }
+slab_length_min[スラブ]: 実数 = max(3000.0, 無ければ(実数(furnace_length_lo[slab_furnace_row[スラブ]]), 0.0))
+slab_gap[スラブ]: 実数 = (¬slab_live[スラブ] ならば -1.0、他は (⌈slab_length_min[スラブ] ÷ 50.0⌉ − 1.0) × 50.0 × slab_section_area[スラブ] − slab_base_need[スラブ])
+slab_per[スラブ]: 実数? = usp_cold_volume[slab_filler_usp[スラブ]]
+slab_room[スラブ]: 実数? = 実数(slab_count_limit[スラブ] − slab_live_usp_count[スラブ])
+slab_usp_copies[スラブ]: 整数 = 無ければ(整数(min((slab_gap[スラブ] ≥ -1e-6 ならば ⌊slab_gap[スラブ] ÷ slab_per[スラブ] + 1e-6⌋ + 1.0、他は 0.0), max(⌊slab_room[スラブ] + 1e-6⌋, 0.0))), 0)
+slab_usp_count[スラブ]: 整数 = slab_live_usp_count[スラブ] + slab_usp_copies[スラブ]
+slab_need_volume[スラブ]: 実数 = 無ければ(slab_base_need[スラブ] + 実数(slab_usp_copies[スラブ]) × slab_per[スラブ], 0.0)
+slab_length[スラブ]: 実数 = (slab_section_area[スラブ] > 0.0 ならば ⌈⌈slab_need_volume[スラブ] ÷ slab_section_area[スラブ] − 1e-6⌉ ÷ 50.0 − 1e-6⌉ × 50.0、他は 0.0)
+slab_volume[スラブ]: 実数 = slab_thick[スラブ] × slab_width[スラブ] × slab_length[スラブ] ÷ 1000000.0
+slab_max_gravity[スラブ]: 実数? = max{ gravity[注文] : 注文 ∈ slab_orders[スラブ] }
+sp_multiplicity[SP]: 整数 = 1 + Σ{ usp_sp_copies[USP] : USP ∈ 全 USP、usp_filler_sp[USP] = SP }
+usp_multiplicity[USP]: 整数 = 1 + Σ{ slab_usp_copies[スラブ] : スラブ ∈ 全 スラブ、slab_filler_usp[スラブ] = USP }
+sp_total_multiplicity[SP]: 整数 = sp_multiplicity[SP] × usp_multiplicity[usp_of_sp[SP]]
+vp_repeat[VP]: 整数 = (vp_live[VP] ならば 1 + Σ{ sp_vp_copies[SP] : SP ∈ 全 SP、sp_filler_vp[SP] = VP }、他は 0)
+vp_produced[VP]: 整数 = vp_repeat[VP] × sp_total_multiplicity[sp_of_vp[VP]]
+vp_pieces[VP]: 整数? = vp_produced[VP] × vo_joutori[vp_vo_type[VP]]
+sp_length_shortage[SP]: 実数 = 無ければ(max(sp_length_min[SP] − sp_length[SP], 0.0) ÷ max(sp_length_min[SP], 1.0), 0.0)
+usp_length_shortage[USP]: 実数 = 無ければ(max(usp_length_min[USP] − usp_length_hot[USP], 0.0) ÷ max(usp_length_min[USP], 1.0), 0.0)
+slab_length_lower[スラブ]: 実数 = (slab_live[スラブ] ならば slab_length_min[スラブ]、他は 0.0)
+slab_length_shortage[スラブ]: 実数 = max(slab_length_lower[スラブ] − slab_length[スラブ], 0.0) ÷ max(slab_length_lower[スラブ], 1.0)
+usp_penalty[USP]: 実数 = Σ{ sp_length_shortage[SP] : SP ∈ sps_of_usps[USP] } + usp_length_shortage[USP]
+slab_penalty[スラブ]: 実数 = Σ{ usp_penalty[USP] : USP ∈ usps_of_slabs[スラブ] } + slab_length_shortage[スラブ]
+total_slab_volume: 実数 = Σ{ slab_volume[スラブ] : スラブ ∈ 全 スラブ }
+total_setup: 実数 = Σ{ 実数(slab_live_usp_count[スラブ]) : スラブ ∈ 全 スラブ }
+total_pieces: 整数 = Σ{ vp_pieces[VP] : VP ∈ 全 VP }
+total_surplus: 実数 = 実数(total_pieces − Σ{ demand[注文] : 注文 ∈ 全 注文 })
+total_penalty: 実数 = Σ{ slab_penalty[スラブ] : スラブ ∈ 全 スラブ }
+
+== 制約 (全てのキーで真であることを求める) ==
+vp_single_order_with_type[VP]: ¬(vp_product_count[VP] > 0 ∧ ¬(vp_single_order[VP] ∧ 有値(vp_vo_type[VP])))
+sp_no_conflict[SP]: ¬(Σ{ cant_sp[注文][注文′] : 注文 < 注文′、注文, 注文′ ∈ sp_orders[SP] } > 0)
+sp_has_defray_row[SP]: ¬(sp_live[SP] ∧ ¬有値(sp_defray_row[SP]))
+sp_weight_within_defray[SP]: 無ければ(¬(sp_weight[SP] > defray_weight_max[sp_defray_row[SP]]), 真)
+sp_length_within_defray[SP]: 無ければ(¬(sp_length[SP] > defray_length_max[sp_defray_row[SP]]), 真)
+sp_width_in_order_range[SP]: 無ければ(¬(sp_slab_hot_width[SP] < max{ width_lo[注文] : 注文 ∈ sp_orders[SP] } ∨ sp_slab_hot_width[SP] > min{ width_up[注文] : 注文 ∈ sp_orders[SP] }), 真)
+sp_weight_within_order[SP]: 無ければ(¬(sp_weight[SP] > min{ weight_up[注文] : 注文 ∈ sp_orders[SP] }), 真)
+sp_alloys_at_most_two[SP]: ¬(種類数{ alloy[注文] : 注文 ∈ sp_orders[SP] } > 2)
+usp_no_conflict[USP]: ¬(Σ{ cant_usp[注文][注文′] : 注文 < 注文′、注文, 注文′ ∈ usp_orders[USP] } > 0)
+usp_has_orders[USP]: ¬(usp_live[USP] ∧ ¬有値(usp_rep_order[USP]))
+vp_has_usplen_row[VP]: ¬(vp_live[VP] ∧ ¬有値(vp_usplen_row[VP]))
+usp_length_within_max[USP]: 無ければ(¬(usp_length_hot[USP] > 実数(usp_length_max[USP])), 真)
+usp_single_sp[USP]: ¬(usp_one_sp[USP] ∧ usp_sp_count[USP] > 1)
+usp_alloys_at_most_two[USP]: ¬(種類数{ alloy[注文] : 注文 ∈ usp_orders[USP] } > 2)
+slab_no_conflict[スラブ]: ¬(Σ{ cant_slab[注文][注文′] : 注文 < 注文′、注文, 注文′ ∈ slab_orders[スラブ] } > 0)
+slab_usp_count_within_limit[スラブ]: 無ければ(¬(slab_usp_count[スラブ] > slab_count_limit[スラブ]), 真)
+slab_has_furnace_row[スラブ]: ¬(slab_live[スラブ] ∧ ¬有値(slab_furnace_row[スラブ]))
+slab_length_within_furnace[スラブ]: 無ければ(¬(slab_live[スラブ] ∧ slab_length[スラブ] > 実数(furnace_length_up[slab_furnace_row[スラブ]])), 真)
+slab_width_in_order_range[スラブ]: 無ければ(¬(slab_hot_width[スラブ] < max{ hot_width_lo[注文] : 注文 ∈ slab_orders[スラブ] } ∨ slab_hot_width[スラブ] > min{ hot_width_up[注文] : 注文 ∈ slab_orders[スラブ] }), 真)
+slab_alloys_at_most_two[スラブ]: ¬(種類数{ alloy[注文] : 注文 ∈ slab_orders[スラブ] } > 2)
+slab_weight_within_furnace[スラブ]: 無ければ(¬(slab_live[スラブ] ∧ slab_need_volume[スラブ] × slab_max_gravity[スラブ] > furnace_weight_up[slab_furnace_row[スラブ]]), 真)
+
+== 目的 ==
+目的関数値 = 項の「重み × 値」を、下の順に 0.0 から足したもの (最小化)
+volume = 1.0 × total_slab_volume
+setup = 0.01 × total_setup
+surplus = 9.660190792725558 × total_surplus
+length_shortage = 483.0095396362779 × total_penalty
+
+== 手 ==
+vp_insert: 書く決定変数 products_of_vps (動かせる要素: 全ての 製品)
+vp_swap: 書く決定変数 products_of_vps (動かせる要素: 全ての 製品)
+vp_merge: 書く決定変数 products_of_vps (動かせる要素: 全ての 製品)
+vp_split: 書く決定変数 products_of_vps (動かせる要素: 全ての 製品)
+vp_dissolve: 書く決定変数 products_of_vps (動かせる要素: 全ての 製品)
+sp_insert: 書く決定変数 vps_of_sps (動かせる要素: vp_live[VP] が真の VP)
+sp_swap: 書く決定変数 vps_of_sps (動かせる要素: vp_live[VP] が真の VP)
+sp_merge: 書く決定変数 vps_of_sps (動かせる要素: vp_live[VP] が真の VP)
+sp_split: 書く決定変数 vps_of_sps (動かせる要素: vp_live[VP] が真の VP)
+sp_dissolve: 書く決定変数 vps_of_sps (動かせる要素: vp_live[VP] が真の VP)
+usp_insert: 書く決定変数 sps_of_usps (動かせる要素: sp_live[SP] が真の SP)
+usp_swap: 書く決定変数 sps_of_usps (動かせる要素: sp_live[SP] が真の SP)
+usp_merge: 書く決定変数 sps_of_usps (動かせる要素: sp_live[SP] が真の SP)
+usp_split: 書く決定変数 sps_of_usps (動かせる要素: sp_live[SP] が真の SP)
+usp_dissolve: 書く決定変数 sps_of_usps (動かせる要素: sp_live[SP] が真の SP)
+slab_insert: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)
+slab_swap: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)
+slab_merge: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)
+slab_split: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)
+slab_dissolve: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)
+nested_dissolve_slab: 書く決定変数 sps_of_usps (動かせる要素: sp_live[SP] が真の SP)
+nested_dissolve_usp: 書く決定変数 vps_of_sps (動かせる要素: vp_live[VP] が真の VP)
+
+== 記法 ==
+名前[添字]: 名前の宣言の、添字のキーでの値。添字は式でもよい (表引き)。2 次元の表は 名前[行][列]
+¬x: 真偽を反転する。値無しなら値無し
+a + b、a − b、a × b、a ÷ b: 四則。どちらかが値無しなら値無し。整数の ÷ は 0 の方向へ切り捨てる。括弧が無ければ × ÷ を先に、同じ強さは左から計算する
+a = b、a ≠ b、a < b、a ≤ b、a > b、a ≥ b: 比べて真偽を返す。どちらかが値無しなら値無し
+a ∧ b: かつ。a が偽なら b は評価しない。値無しは、結果が決まらないときだけ残る
+a ∨ b: または。a が真なら b は評価しない。値無しは、結果が決まらないときだけ残る
+max(a, b): 大きい方。同じなら a。どちらかが値無しなら値無し
+min(a, b): 小さい方。同じなら a。どちらかが値無しなら値無し
+無ければ(a, b): a が値無しなら b、そうでなければ a
+(c ならば a、他は b): c が真なら a、偽なら b。採らない側は評価しない
+実数(x): 整数を実数にする
+整数(x): 実数を 0 の方向へ切り捨てて整数にする
+⌈x⌉: 切り上げ
+⌊x⌋: 切り捨て (負の無限大の方向)
+有値(x): x が値無しでなければ真
+|S|: 集合 S の要素数
+先頭(S): 集合 S の最小の要素。空なら値無し
+Σ{ 値 : j ∈ 集合 }: 集合の各要素 j での値の和。空なら 0。値無しは飛ばす
+max{ 値 : j ∈ 集合 }: 集合の各要素 j での値の最大。値が無ければ値無し
+min{ 値 : j ∈ 集合 }: 集合の各要素 j での値の最小。値が無ければ値無し
+argmax{ 値 : j ∈ 集合 }: 値が最大の要素 j。同じなら小さいキー。値が無ければ値無し
+argmin{ 値 : j ∈ 集合 }: 値が最小の要素 j。同じなら小さいキー。値が無ければ値無し
+個数{ j ∈ 集合 : 条件 }: 条件が真の要素 j の数
+ある{ j ∈ 集合 : 条件 }: 条件が真の要素 j が 1 つでもあれば真
+種類数{ 値 : j ∈ 集合 }: 各要素 j での値の、相異なるものの数
+全て等しい{ 値 : j ∈ 集合 }: 各要素 j での値が全て等しければ真。空と、全てが値無しのときも真
+{ 値 : j ∈ 集合 }: 各要素 j での値 (キー) の、重複を除いた集合
+⋃{ 値 : j ∈ 集合 }: 各要素 j での値 (集合) の和集合
+Σ{ 行列[i][j] : i < j、i, j ∈ 集合 }: 集合の 2 要素 i < j の組ごとの行列の値の和。値無しのセルは飛ばす
+含むブロック(決定変数, 要素): 決定変数で、要素が属するブロック
+Σ{ 値[r] : r ∈ 全 R、群[r] = g }: キー空間 R の全てのキー r のうち、群[r] が g のものでの値の和。値無しは飛ばす
+Σ{ 値[r] : r ∈ 全 R }: キー空間 R の全てのキー r での値の和。値無しは飛ばす
+最初{ r ∈ 全 R : 条件、… }: キー空間 R のキー r のうち、全ての条件に合う最初のもの。無ければ値無し。表のセルが値無しならその条件に合い、入力が値無しでセルが有れば合わない
+入力 ∈ 列[r]: 入力が、集合のセル 列[r] の要素のどれかと等しい
