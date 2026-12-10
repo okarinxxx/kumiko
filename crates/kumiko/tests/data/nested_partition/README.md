@@ -10,7 +10,7 @@
 
 ## 作り直し方
 
-試作 `tmp/rustcmp/rs` (管理外) の写しに `provenance/expect-gen.patch` を当て、`rustcmp-rs.sha256` と元のファイルのハッシュが合うことを確かめてから、次を走らせる。
+試作 `tmp/rustcmp/rs` (管理外) の写しに `provenance/expect-gen.patch` を当て (`core.autocrlf` が true の環境では、取り出したパッチの改行が CRLF になるので、LF に直してから当てる)、`rustcmp-rs.sha256` と元のファイルのハッシュが合うことを確かめてから、次を走らせる。
 
 ```
 cargo run --release -q -p expect -- <インスタンスのフォルダ> <出力のフォルダ> short
