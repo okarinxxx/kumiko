@@ -73,7 +73,7 @@ macro_rules! paired_doctest {
 mod aggregate;
 mod builder;
 mod error;
-mod evaluate;
+pub(crate) mod evaluate;
 mod expr;
 mod key;
 mod model;

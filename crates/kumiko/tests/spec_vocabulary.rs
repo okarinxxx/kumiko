@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 
 use kumiko::name;
-use kumiko::spec::vocabulary::{
-    AggregateOp, Atom, BaseType, BinaryOp, Comparison, DomainType, KeyType, MatchTest, Node, Op,
-    PlainType, SelectedValues, UnaryOp, ValueType,
-};
+use kumiko::spec::vocabulary::{BaseType, BinaryOp, DomainType, KeyType, Op, PlainType, ValueType};
 use kumiko::spec::{
     Expr, Key, KeySet, Name, Quantity, Scalar, Spec, SpecBuilder, SpecError, Where, first_match,
     if_else, literal, select,
 };
+
+mod words;
+
+use words::{EVERY_WORD, collect_words};
 
 struct Machine;
 struct Job;
@@ -169,206 +170,6 @@ fn spec_with_every_word() -> Result<Spec, SpecError> {
     spec.objective_term(name!("総和"), 1.0, total.to_real())?;
     spec.finish()
 }
-
-fn comparison_word(comparison: Comparison) -> &'static str {
-    match comparison {
-        Comparison::Equal => "Equal",
-        Comparison::NotEqual => "NotEqual",
-        Comparison::Less => "Less",
-        Comparison::LessEqual => "LessEqual",
-        Comparison::Greater => "Greater",
-        Comparison::GreaterEqual => "GreaterEqual",
-    }
-}
-
-/// 節とその下の語彙を、全て `words` に入れて、節そのものの語を返す。
-fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'static str {
-    let word = match &node.op {
-        Op::Literal(atom) => match atom {
-            Atom::Int(_) => "Literal(Int)",
-            Atom::Real(_) => "Literal(Real)",
-            Atom::Bool(_) => "Literal(Bool)",
-            Atom::Key(_) => "Literal(Key)",
-        },
-        Op::Constant(_) => "Constant",
-        Op::Decision(_) => "Decision",
-        Op::Quantity(_) => "Quantity",
-        Op::Unary(op, operand) => {
-            collect_words(operand, words);
-            match op {
-                UnaryOp::Negate => "Negate",
-                UnaryOp::Not => "Not",
-                UnaryOp::ToReal => "ToReal",
-                UnaryOp::ToInt => "ToInt",
-                UnaryOp::Ceil => "Ceil",
-                UnaryOp::Floor => "Floor",
-                UnaryOp::HasValue => "HasValue",
-                UnaryOp::Size => "Size",
-                UnaryOp::First => "First",
-            }
-        }
-        Op::Binary(op, lhs, rhs) => {
-            collect_words(lhs, words);
-            collect_words(rhs, words);
-            match op {
-                BinaryOp::Add => "Add",
-                BinaryOp::Subtract => "Subtract",
-                BinaryOp::Multiply => "Multiply",
-                BinaryOp::Divide => "Divide",
-                BinaryOp::Compare(comparison) => comparison_word(*comparison),
-                BinaryOp::And => "And",
-                BinaryOp::Or => "Or",
-                BinaryOp::Max => "Max",
-                BinaryOp::Min => "Min",
-                BinaryOp::ValueOr => "ValueOr",
-            }
-        }
-        Op::If {
-            condition,
-            when_true,
-            when_false,
-        } => {
-            collect_words(condition, words);
-            collect_words(when_true, words);
-            collect_words(when_false, words);
-            "If"
-        }
-        Op::Lookup { table, index } => {
-            collect_words(table, words);
-            collect_words(index, words);
-            "Lookup"
-        }
-        Op::MatrixLookup {
-            matrix: _,
-            row,
-            column,
-        } => {
-            collect_words(row, words);
-            collect_words(column, words);
-            "MatrixLookup"
-        }
-        Op::Aggregate(op, selection) => {
-            let selected = match &selection.values {
-                SelectedValues::Column(values) => {
-                    collect_words(values, words);
-                    "Select(Column)"
-                }
-                SelectedValues::MatrixRow { matrix: _, row } => {
-                    collect_words(row, words);
-                    "Select(MatrixRow)"
-                }
-            };
-            words.insert(selected);
-            collect_words(&selection.keys, words);
-            match op {
-                AggregateOp::Sum => "Aggregate(Sum)",
-                AggregateOp::Max => "Aggregate(Max)",
-                AggregateOp::Min => "Aggregate(Min)",
-                AggregateOp::ArgMax => "Aggregate(ArgMax)",
-                AggregateOp::ArgMin => "Aggregate(ArgMin)",
-                AggregateOp::CountIf => "Aggregate(CountIf)",
-                AggregateOp::AnyOf => "Aggregate(AnyOf)",
-                AggregateOp::CountDistinct => "Aggregate(CountDistinct)",
-                AggregateOp::AllEqual => "Aggregate(AllEqual)",
-                AggregateOp::Distinct => "Aggregate(Distinct)",
-                AggregateOp::Union => "Aggregate(Union)",
-            }
-        }
-        Op::PairwiseSum { keys, costs: _ } => {
-            collect_words(keys, words);
-            "PairwiseSum"
-        }
-        Op::ReverseMap(_) => "ReverseMap",
-        Op::SumBy { values, groups } => {
-            collect_words(values, words);
-            collect_words(groups, words);
-            "SumBy"
-        }
-        Op::SumKeys(values) => {
-            collect_words(values, words);
-            "SumKeys"
-        }
-        Op::FirstMatch(conditions) => {
-            for condition in conditions {
-                collect_words(&condition.input, words);
-                words.insert(match condition.test {
-                    MatchTest::Compare(Comparison::Equal) => "Where(Equal)",
-                    MatchTest::Compare(Comparison::NotEqual) => "Where(NotEqual)",
-                    MatchTest::Compare(Comparison::Less) => "Where(Less)",
-                    MatchTest::Compare(Comparison::LessEqual) => "Where(LessEqual)",
-                    MatchTest::Compare(Comparison::Greater) => "Where(Greater)",
-                    MatchTest::Compare(Comparison::GreaterEqual) => "Where(GreaterEqual)",
-                    MatchTest::Member => "Where(Member)",
-                });
-            }
-            "FirstMatch"
-        }
-    };
-    words.insert(word);
-    word
-}
-
-const EVERY_WORD: [&str; 59] = [
-    "Literal(Int)",
-    "Literal(Real)",
-    "Literal(Bool)",
-    "Literal(Key)",
-    "Constant",
-    "Decision",
-    "Quantity",
-    "Negate",
-    "Not",
-    "ToReal",
-    "ToInt",
-    "Ceil",
-    "Floor",
-    "HasValue",
-    "Size",
-    "First",
-    "Add",
-    "Subtract",
-    "Multiply",
-    "Divide",
-    "Equal",
-    "NotEqual",
-    "Less",
-    "LessEqual",
-    "Greater",
-    "GreaterEqual",
-    "And",
-    "Or",
-    "Max",
-    "Min",
-    "ValueOr",
-    "If",
-    "Lookup",
-    "MatrixLookup",
-    "Select(Column)",
-    "Select(MatrixRow)",
-    "Aggregate(Sum)",
-    "Aggregate(Max)",
-    "Aggregate(Min)",
-    "Aggregate(ArgMax)",
-    "Aggregate(ArgMin)",
-    "Aggregate(CountIf)",
-    "Aggregate(AnyOf)",
-    "Aggregate(CountDistinct)",
-    "Aggregate(AllEqual)",
-    "Aggregate(Distinct)",
-    "Aggregate(Union)",
-    "PairwiseSum",
-    "ReverseMap",
-    "SumBy",
-    "SumKeys",
-    "FirstMatch",
-    "Where(Equal)",
-    "Where(NotEqual)",
-    "Where(Less)",
-    "Where(LessEqual)",
-    "Where(Greater)",
-    "Where(GreaterEqual)",
-    "Where(Member)",
-];
 
 #[test]
 fn every_word_of_the_vocabulary_can_be_declared_and_read_back() {

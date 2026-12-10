@@ -8,8 +8,9 @@ use std::sync::Arc;
 use super::error::{ArithmeticOp, Fault};
 use super::value::Val;
 use crate::spec::vocabulary::{
-    AggregateOp, BaseType, BinaryOp, Comparison, ConstantId, DomainType, KeyType, MatchCondition,
-    MatchTest, Node, Op, PlainType, SelectedValues, Selection, UnaryOp, ValueType,
+    AggregateOp, BaseType, BinaryOp, Comparison, ConstantId, DecisionId, DomainType, KeyType,
+    MatchCondition, MatchTest, Node, Op, PlainType, QuantityId, SelectedValues, Selection, UnaryOp,
+    ValueType,
 };
 use crate::spec::{ConstantData, Spec};
 
@@ -19,16 +20,37 @@ fn broken<T>(what: &'static str) -> Step<T> {
     Err(Fault::BrokenSpec(what))
 }
 
-pub(super) struct Walker<'a> {
+/// 値を読んだ場所。どの宣言のどのセルかを、読んだ順に残す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ReadSource {
+    Quantity(QuantityId),
+    Constant(ConstantId),
+    MatrixCell(ConstantId),
+    Decision(DecisionId),
+    ReverseMap(DecisionId),
+}
+
+/// 読んだ値 1 つ。`row` は定義域のキー (行列は行)、`column` は行列の列。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Read {
+    pub(crate) source: ReadSource,
+    pub(crate) row: usize,
+    pub(crate) column: Option<usize>,
+    pub(crate) value: Val,
+}
+
+pub(crate) struct Walker<'a> {
     spec: &'a Spec,
     block_of: Vec<&'a [usize]>,
     blocks: Vec<Vec<Arc<[usize]>>>,
     quantities: Vec<Vec<Val>>,
     sums_by: HashMap<*const Node, Vec<Val>>,
+    /// `Some` の間だけ、量・定数・決定変数から読んだ値を記録する。
+    reads: Option<Vec<Read>>,
 }
 
 impl<'a> Walker<'a> {
-    pub(super) fn new(spec: &'a Spec, block_of: Vec<&'a [usize]>) -> Self {
+    pub(crate) fn new(spec: &'a Spec, block_of: Vec<&'a [usize]>) -> Self {
         let blocks = spec
             .decisions()
             .iter()
@@ -48,21 +70,47 @@ impl<'a> Walker<'a> {
             blocks,
             quantities: Vec::new(),
             sums_by: HashMap::new(),
+            reads: None,
         }
     }
 
-    pub(super) fn column(&mut self, node: &Node) -> Result<Vec<Val>, (usize, Fault)> {
+    /// 読んだ値の記録を始める。前の記録は捨てる。
+    pub(crate) fn start_reads(&mut self) {
+        self.reads = Some(Vec::new());
+    }
+
+    /// 記録を止めて、読んだ順の記録を返す。
+    pub(crate) fn take_reads(&mut self) -> Vec<Read> {
+        self.reads.take().unwrap_or_default()
+    }
+
+    fn note(&mut self, source: ReadSource, row: usize, column: Option<usize>, value: &Val) {
+        if let Some(reads) = &mut self.reads {
+            reads.push(Read {
+                source,
+                row,
+                column,
+                value: value.clone(),
+            });
+        }
+    }
+
+    pub(crate) fn column(&mut self, node: &Node) -> Result<Vec<Val>, (usize, Fault)> {
         let size = self.size_of(node.domain).map_err(|fault| (0, fault))?;
         (0..size)
             .map(|key| self.eval(node, key).map_err(|fault| (key, fault)))
             .collect()
     }
 
-    pub(super) fn add_quantity(&mut self, column: Vec<Val>) {
+    pub(crate) fn add_quantity(&mut self, column: Vec<Val>) {
         self.quantities.push(column);
     }
 
-    pub(super) fn into_quantities(self) -> Vec<Vec<Val>> {
+    pub(crate) fn quantities(&self) -> &[Vec<Val>] {
+        &self.quantities
+    }
+
+    pub(crate) fn into_quantities(self) -> Vec<Vec<Val>> {
         self.quantities
     }
 
@@ -80,18 +128,26 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn eval(&mut self, node: &Node, k: usize) -> Step<Val> {
+    pub(crate) fn eval(&mut self, node: &Node, k: usize) -> Step<Val> {
         match &node.op {
             Op::Literal(atom) => Ok(Val::from_atom(*atom)),
             Op::Constant(id) => self.constant_cell(*id, k),
-            Op::Decision(id) => match self.blocks.get(id.index()).and_then(|b| b.get(k)) {
-                Some(members) => Ok(Val::Set(Arc::clone(members))),
-                None => broken("決定変数のブロックが範囲外"),
-            },
-            Op::Quantity(id) => match self.quantities.get(id.index()).and_then(|c| c.get(k)) {
-                Some(value) => Ok(value.clone()),
-                None => broken("計算前の量の参照"),
-            },
+            Op::Decision(id) => {
+                let Some(members) = self.blocks.get(id.index()).and_then(|b| b.get(k)) else {
+                    return broken("決定変数のブロックが範囲外");
+                };
+                let value = Val::Set(Arc::clone(members));
+                self.note(ReadSource::Decision(*id), k, None, &value);
+                Ok(value)
+            }
+            Op::Quantity(id) => {
+                let Some(value) = self.quantities.get(id.index()).and_then(|c| c.get(k)) else {
+                    return broken("計算前の量の参照");
+                };
+                let value = value.clone();
+                self.note(ReadSource::Quantity(*id), k, None, &value);
+                Ok(value)
+            }
             Op::Unary(op, operand) => {
                 let value = self.eval(operand, k)?;
                 unary(*op, value)
@@ -145,10 +201,14 @@ impl<'a> Walker<'a> {
                 }
                 Ok(sum)
             }
-            Op::ReverseMap(id) => match self.block_of.get(id.index()).and_then(|t| t.get(k)) {
-                Some(&block) => Ok(Val::Key(block)),
-                None => broken("逆写像の要素が範囲外"),
-            },
+            Op::ReverseMap(id) => {
+                let Some(&block) = self.block_of.get(id.index()).and_then(|t| t.get(k)) else {
+                    return broken("逆写像の要素が範囲外");
+                };
+                let value = Val::Key(block);
+                self.note(ReadSource::ReverseMap(*id), k, None, &value);
+                Ok(value)
+            }
             Op::SumBy { values, groups } => self.sum_by(node, values, groups, k),
             Op::SumKeys(values) => {
                 let rows = self.size_of(values.domain)?;
@@ -244,10 +304,14 @@ impl<'a> Walker<'a> {
         })
     }
 
-    fn constant_cell(&self, id: ConstantId, k: usize) -> Step<Val> {
+    fn constant_cell(&mut self, id: ConstantId, k: usize) -> Step<Val> {
         match self.spec.constants().get(id.index()).map(|c| &c.data) {
             Some(ConstantData::Table { cells, .. }) => match cells.get(k) {
-                Some(cell) => Ok(Val::from_cell(*cell)),
+                Some(cell) => {
+                    let value = Val::from_cell(*cell);
+                    self.note(ReadSource::Constant(id), k, None, &value);
+                    Ok(value)
+                }
                 None => broken("定数の表のキーが範囲外"),
             },
             Some(ConstantData::SetTable { .. } | ConstantData::Matrix { .. }) | None => {
@@ -256,7 +320,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn cell(&self, id: ConstantId, row: usize, column: usize) -> Step<Val> {
+    fn cell(&mut self, id: ConstantId, row: usize, column: usize) -> Step<Val> {
         let Some(decl) = self.spec.constants().get(id.index()) else {
             return broken("定数が無い");
         };
@@ -267,7 +331,11 @@ impl<'a> Walker<'a> {
                     return broken("行列のキーが範囲外");
                 }
                 match cells.get(row * width + column) {
-                    Some(cell) => Ok(Val::from_cell(*cell)),
+                    Some(cell) => {
+                        let value = Val::from_cell(*cell);
+                        self.note(ReadSource::MatrixCell(id), row, Some(column), &value);
+                        Ok(value)
+                    }
                     None => broken("行列のセルが無い"),
                 }
             }
@@ -362,7 +430,32 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// 群 `k` の和を、読んだ値を記録しながら出す。記録に残すのは、群が `k` の行で読んだ値だけである。
+    fn sum_of_group(&mut self, node: &Node, values: &Node, groups: &Node, k: usize) -> Step<Val> {
+        let rows = self.size_of(values.domain)?;
+        let mut sum = zero(node.value)?;
+        for row in 0..rows {
+            let outer = self.reads.replace(Vec::new());
+            let group = self.eval(groups, row);
+            let group_reads = std::mem::replace(&mut self.reads, outer);
+            if group? != Val::Key(k) {
+                continue;
+            }
+            if let (Some(reads), Some(group_reads)) = (&mut self.reads, group_reads) {
+                reads.extend(group_reads);
+            }
+            let value = self.eval(values, row)?;
+            if value != Val::Absent {
+                sum = arithmetic(ArithmeticOp::Add, &sum, &value)?;
+            }
+        }
+        Ok(sum)
+    }
+
     fn sum_by(&mut self, node: &Node, values: &Node, groups: &Node, k: usize) -> Step<Val> {
+        if self.reads.is_some() {
+            return self.sum_of_group(node, values, groups, k);
+        }
         let cache_key = std::ptr::from_ref(node);
         if !self.sums_by.contains_key(&cache_key) {
             let rows = self.size_of(values.domain)?;
