@@ -328,7 +328,6 @@ impl<D: Domain, R: 'static> Where<D, R> {
         Self::new(input, MatchTest::Compare(comparison), column.role().0)
     }
 
-    /// 入力 == 列\[行\]。
     pub fn eq<I: Operand<D>, C: Plain>(input: I, column: &Table<R, C>) -> Self
     where
         I::Value: Unify<C>,
@@ -336,7 +335,6 @@ impl<D: Domain, R: 'static> Where<D, R> {
         Self::compare(input, Comparison::Equal, column)
     }
 
-    /// 入力 != 列\[行\]。
     pub fn ne<I: Operand<D>, C: Plain>(input: I, column: &Table<R, C>) -> Self
     where
         I::Value: Unify<C>,

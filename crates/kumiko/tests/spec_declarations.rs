@@ -19,7 +19,6 @@ fn machines<const N: usize>(indices: [usize; N]) -> KeySet<Machine> {
     indices.into_iter().map(machine).collect()
 }
 
-/// 機械 2 台と作業 3 つのキー空間だけを持つ、組み立て中の仕様。
 fn builder() -> SpecBuilder {
     let mut spec = SpecBuilder::new();
     spec.key_space::<Machine>(name!("機械"), 2)
@@ -37,7 +36,6 @@ struct Handles {
     heavy: Quantity<Key<Job>, bool>,
 }
 
-/// 取っ手を一通り持つ、組み立て中の仕様。
 fn builder_with_handles() -> (SpecBuilder, Handles) {
     let mut spec = builder();
     let load = spec

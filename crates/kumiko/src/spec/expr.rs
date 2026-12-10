@@ -55,22 +55,17 @@ pub struct Expr<D, V, R = Unnamed> {
     _types: Marker<(D, V)>,
 }
 
-/// 式の役。[`Unnamed`] か、宣言の取っ手の印。
 pub trait Role: sealed::RoleImpl + Copy + 'static {}
 
-/// 名前の無い途中の式の役。
 #[derive(Debug, Clone, Copy)]
 pub struct Unnamed;
 
-/// 1 次元の定数の表の取っ手の役。
 #[derive(Debug, Clone, Copy)]
 pub struct ConstantHandle(pub(crate) ConstantId);
 
-/// 決定変数の取っ手の役。
 #[derive(Debug, Clone, Copy)]
 pub struct DecisionHandle(pub(crate) DecisionId);
 
-/// 名前の付いた量の取っ手の役。
 #[derive(Debug, Clone, Copy)]
 pub struct QuantityHandle(pub(crate) QuantityId);
 
@@ -307,7 +302,6 @@ impl<D: Domain, T: Base, R: Role> Expr<D, Option<T>, R> {
         self.binary(BinaryOp::ValueOr, fallback)
     }
 
-    /// 値が有るか。
     pub fn has_value(&self) -> Expr<D, bool> {
         self.unary(UnaryOp::HasValue)
     }

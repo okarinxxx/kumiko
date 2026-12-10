@@ -25,7 +25,7 @@ fn machines<const N: usize>(indices: [usize; N]) -> KeySet<Machine> {
     indices.into_iter().map(machine).collect()
 }
 
-/// 語彙の全てを 1 度以上使う仕様。式の型は、規則を示す所に書いてある。
+/// 語彙の全てを 1 度以上使う仕様。
 fn spec_with_every_word() -> Result<Spec, SpecError> {
     let mut spec = SpecBuilder::new();
     spec.key_space::<Machine>(name!("機械"), 2)?;
@@ -181,7 +181,7 @@ fn comparison_word(comparison: Comparison) -> &'static str {
     }
 }
 
-/// 節とその下の語彙を、全て `words` に入れて、節そのものの語を返す。`match` に `_` の腕は無い。
+/// 節とその下の語彙を、全て `words` に入れて、節そのものの語を返す。
 fn collect_words(node: &Node, words: &mut BTreeSet<&'static str>) -> &'static str {
     let word = match &node.op {
         Op::Literal(atom) => match atom {
@@ -585,7 +585,6 @@ fn literals_take_the_domain_of_the_expression_beside_them() {
     assert_eq!(literal_domains, [DomainType::Scalar, keys::<Job>()]);
 }
 
-/// 書き方の 1 つずつが、その語の節を作ること。同じ語を作る書き方 (式・参照・左のリテラル) を全て通す。
 #[test]
 fn every_way_to_write_an_operation_builds_its_own_word() {
     let mut spec = SpecBuilder::new();
@@ -687,7 +686,6 @@ fn every_way_to_write_an_operation_builds_its_own_word() {
     assert_eq!(built, expected);
 }
 
-/// 可換でない演算で、左右が入れ替わらないこと。
 #[test]
 fn operands_keep_the_order_they_were_written_in() {
     let mut spec = SpecBuilder::new();

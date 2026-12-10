@@ -2,7 +2,6 @@ use std::fmt;
 
 use super::name::Name;
 
-/// 宣言の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DeclKind {
     KeySpace,
@@ -14,14 +13,13 @@ pub enum DeclKind {
     Move,
 }
 
-/// 誤りが起きた宣言。種類と名前で指す。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclRef {
     pub kind: DeclKind,
     pub name: Name,
 }
 
-/// 種類ごとの、宣言の順の位置 (0 から)。
+/// 位置は 0 から数える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeclPosition {
     pub kind: DeclKind,
@@ -36,7 +34,6 @@ pub struct DuplicateName {
     pub holders: Vec<DeclPosition>,
 }
 
-/// 定数の表の、大きさが合わなかった辺。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     /// 行の数 (外側の長さ)。
@@ -45,23 +42,20 @@ pub enum Axis {
     ColumnsOfRow { row: usize },
 }
 
-/// 定数の表のセルの場所。行と列は 0 から数える。
+/// 行と列は 0 から数える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellPlace {
-    /// 1 次元の表の、行 `row` のセル。
     Table { row: usize },
-    /// 2 次元の表の、行 `row`・列 `column` のセル。
     Matrix { row: usize, column: usize },
 }
 
-/// 範囲外のキーがあった場所。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyPlace {
-    /// キーを値に持つ定数のセル。
     Cell(CellPlace),
     /// 集合のセルの要素 (集合の表の行 `row`)。
-    SetElement { row: usize },
-    /// 式のリテラル。
+    SetElement {
+        row: usize,
+    },
     Literal,
 }
 
@@ -74,8 +68,10 @@ pub enum SpecError {
         key_type: &'static str,
     },
     /// 同じ印の型のキー空間を、もう一度宣言した (大きさが同じでも誤り)。
-    KeySpaceRedeclared { decl: DeclRef, declared_as: Name },
-    /// 定数の表の大きさが、キー空間の大きさと違う。
+    KeySpaceRedeclared {
+        decl: DeclRef,
+        declared_as: Name,
+    },
     SizeMismatch {
         decl: DeclRef,
         axis: Axis,
@@ -91,22 +87,31 @@ pub enum SpecError {
         size: usize,
         index: usize,
     },
-    /// 定数のセルの実数が非有限である。
     NonFiniteConstant {
         decl: DeclRef,
         place: CellPlace,
         value: f64,
     },
-    /// 式の実数のリテラルが非有限である。
-    NonFiniteLiteral { decl: DeclRef, value: f64 },
-    /// 目的の項の重みが非有限である。
-    NonFiniteWeight { decl: DeclRef, value: f64 },
+    NonFiniteLiteral {
+        decl: DeclRef,
+        value: f64,
+    },
+    NonFiniteWeight {
+        decl: DeclRef,
+        value: f64,
+    },
     /// 別の仕様の取っ手か、別の仕様の取っ手から組んだ式が混ざっている。
-    ForeignHandle { decl: DeclRef },
-    /// 手が、同じ決定変数を 2 度書いている。
-    DecisionWrittenTwice { decl: DeclRef, decision: Name },
+    ForeignHandle {
+        decl: DeclRef,
+    },
+    DecisionWrittenTwice {
+        decl: DeclRef,
+        decision: Name,
+    },
     /// 同じ名前が 2 つ以上の宣言に付いている。名前は、種類をまたいで仕様の全体で 1 つに定まる。
-    DuplicateNames { duplicates: Vec<DuplicateName> },
+    DuplicateNames {
+        duplicates: Vec<DuplicateName>,
+    },
 }
 
 impl DeclRef {

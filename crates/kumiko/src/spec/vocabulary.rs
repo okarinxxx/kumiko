@@ -91,7 +91,6 @@ pub enum DomainType {
     Keys(KeyType),
 }
 
-/// 集合でない値の、値無しを除いた型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BaseType {
     Int,
@@ -100,15 +99,13 @@ pub enum BaseType {
     Key(KeyType),
 }
 
-/// 集合でない値の型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlainType {
     pub base: BaseType,
-    /// 値無しになりうるか。
     pub optional: bool,
 }
 
-/// 式の値の型。集合は値無しにならない (空の集合がその役を担う)。
+/// 集合は値無しにならない (空の集合がその役を担う)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ValueType {
     Plain(PlainType),
@@ -117,7 +114,6 @@ pub enum ValueType {
 }
 
 impl ValueType {
-    /// 値に現れるキー空間。
     #[must_use]
     pub fn key_type(self) -> Option<KeyType> {
         match self {
@@ -131,7 +127,6 @@ impl ValueType {
     }
 }
 
-/// 集合でない値 1 つ。リテラルと、定数の表のセルに現れる。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Atom {
     Int(i64),

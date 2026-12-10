@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::name::Name;
 use super::vocabulary::{Atom, DecisionId, KeyType, Node, PlainType, QuantityId, SpecId};
 
-/// キー空間の宣言。キーは `[0, size)` の位置である。
+/// キーは `[0, size)` の位置である。
 #[derive(Debug, Clone)]
 pub struct KeySpaceDecl {
     pub name: Name,
@@ -12,11 +12,9 @@ pub struct KeySpaceDecl {
     pub size: usize,
 }
 
-/// 定数の宣言。
 #[derive(Debug, Clone)]
 pub struct ConstantDecl {
     pub name: Name,
-    /// 行のキー空間。
     pub rows: KeyType,
     pub data: ConstantData,
 }
@@ -73,7 +71,6 @@ pub struct ObjectiveTermDecl {
     pub value: Arc<Node>,
 }
 
-/// 手の宣言。
 #[derive(Debug, Clone)]
 pub struct MoveDecl {
     pub name: Name,
@@ -81,7 +78,6 @@ pub struct MoveDecl {
     pub writes: Vec<WriteDecl>,
 }
 
-/// 手が書く決定変数 1 つ。
 #[derive(Debug, Clone, Copy)]
 pub struct WriteDecl {
     pub decision: DecisionId,

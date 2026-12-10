@@ -328,7 +328,7 @@ fn the_subject_objective_keeps_weights_in_declaration_order() {
     assert_eq!(weights, [1.5, 1.0]);
 }
 
-/// 式の木が指す宣言の全て。語彙を網羅の match で読むので、語彙が増えるとここが書き直しを求める。
+/// 式の木が指す宣言の全て。
 #[derive(Default)]
 struct References {
     constants: Vec<ConstantId>,
@@ -404,7 +404,7 @@ impl References {
     }
 }
 
-/// 次の PR の評価は、量を宣言の順に計算してよい。その根拠は、量の式が先の量だけを指すことである。
+/// 量の式は、先に宣言した量だけを指す。
 #[test]
 fn every_expression_points_only_at_earlier_declarations() {
     let spec = subject().expect("題材の抜粋は誤りの無い仕様");
@@ -421,8 +421,6 @@ fn every_expression_points_only_at_earlier_declarations() {
         }
     }
 
-    // 制約・目的の項・手は、量の宣言と入り混じる。宣言の間の前後は残らないので、
-    // 指す先が、確定した仕様の中にある宣言であることを確かめる。
     let quantities = spec.quantities().len();
     let mut roots: Vec<(String, References)> = Vec::new();
     for quantity in spec.quantities() {

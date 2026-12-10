@@ -63,7 +63,7 @@ mod duplicates {
     struct Machine;
     struct Job;
 
-    /// 7 種類の宣言を 1 つずつ持つ仕様の、宣言の名前。並びは `KINDS` と同じ。
+    /// 7 種類の宣言を 1 つずつ持つ仕様の、宣言の名前。
     type Names = [Name; 7];
 
     const KINDS: [DeclKind; 7] = [

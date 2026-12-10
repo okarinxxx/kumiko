@@ -42,26 +42,23 @@ pub(crate) mod sealed {
     }
 }
 
-/// 定義域がキー空間でない式の印。`Expr<Scalar, T>` は値を 1 つだけ持つ (目的の項・全キーの和など)。
+/// `Expr<Scalar, T>` は値を 1 つだけ持つ (目的の項・全キーの和など)。
 #[derive(Debug, Clone, Copy)]
 pub struct Scalar;
 
-/// 式の定義域の型。[`Scalar`] か、キー空間 `K` を回る [`Key<K>`]。
 pub trait Domain: sealed::DomainImpl + 'static {}
 
-/// 式の値の型。`i64`・`f64`・`bool`・[`Key<K>`]、それらの `Option` (値無しになりうる値)、[`KeySet<K>`]。
 pub trait Value: sealed::ValueImpl + 'static {}
 
-/// 集合でない値の型。`Base` は値無しを除いた型で、`With<B>` は値無しの有無を保って中身を `B` に替えた型。
+/// `Base` は値無しを除いた型で、`With<B>` は値無しの有無を保って中身を `B` に替えた型。
 pub trait Plain: Value + sealed::PlainImpl {
     type Base: Base;
     type With<B: Base>: Plain<Base = B>;
 }
 
-/// 値無しにならない、集合でない値の型。リテラルに書ける。
+/// リテラルに書ける。
 pub trait Base: Plain<Base = Self> + sealed::BaseImpl {}
 
-/// 定数の表の集合のセルの型。[`KeySet<K>`] と、その `Option`。
 pub trait SetCell: sealed::SetCellImpl {
     type Element: 'static;
 }
