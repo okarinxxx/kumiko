@@ -259,6 +259,10 @@ impl Hand {
         let blocks = n + 1;
         let orders = inst.orders;
         assert!(orders <= 64, "hand: 注文は 64 まで");
+        assert!(
+            inst.alloy.iter().all(|&alloy| alloy < 32),
+            "hand: 合金の番号は 31 まで"
+        );
         let cant_mask = |m: &[i64]| -> Vec<u64> {
             (0..orders)
                 .map(|o| {

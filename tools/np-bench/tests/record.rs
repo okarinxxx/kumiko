@@ -16,6 +16,7 @@ fn record(arm: Arm) -> Record {
         best_bits: 0x40b2_8e2b_eee8_6391,
         secs: 1.462_797_7,
         probe: 0x18d0,
+        driver_probe: 0x4a20,
         arm,
     }
 }

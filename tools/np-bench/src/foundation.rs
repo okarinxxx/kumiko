@@ -21,6 +21,7 @@ pub struct Timed {
 }
 
 /// 既定の求解で `setting.stages` 段を回す。予算は無制限で、焼きなましは時刻を取らない。
+#[inline(never)]
 pub fn run<E: Evaluator>(
     spec: &Spec,
     evaluator: &mut E,

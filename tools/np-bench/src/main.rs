@@ -3,13 +3,12 @@
 //! ```text
 //! np-bench run <bare|kumiko> <インスタンスのファイル> <段の数> <種>
 //! np-bench trace bare <インスタンスのファイル> <段の数> <種> [--lines K]
-//! np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>] [--no-build]
+//! np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>]
+//! np-bench gate-share [--window-secs N]
 //! np-bench spec-time <インスタンスのファイル>...
 //! np-bench header
 //! ```
 #![forbid(unsafe_code)]
-
-mod padding;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,17 +17,18 @@ use std::time::Instant;
 use kumiko::spec::{Assignment, evaluate};
 use nested_partition::{NestedPartition, model};
 use np_bench::record::{Arm, HEADER, Record};
-use np_bench::{Setting, bare, foundation, load_instance, measure};
+use np_bench::{Setting, bare, foundation, gate_share, load_instance, measure};
 
 const USAGE: &str = "使い方:
   np-bench run <bare|kumiko> <インスタンスのファイル> <段の数> <種>
   np-bench trace bare <インスタンスのファイル> <段の数> <種> [--lines K]
-  np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>] [--no-build]
+  np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>]
+  np-bench gate-share [--window-secs N]
   np-bench spec-time <インスタンスのファイル>...
   np-bench header";
 
 fn main() -> ExitCode {
-    padding::touch();
+    std::hint::black_box(pad::filler::<0>(std::hint::black_box(1)));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
@@ -39,6 +39,7 @@ fn main() -> ExitCode {
             .map_err(|_| format!("--lines の値 `{lines}` を整数として読めません"))
             .and_then(|lines| drive(arm, file, stages, seed, Some(lines))),
         ["measure", ref rest @ ..] => measure::measure(rest),
+        ["gate-share", ref rest @ ..] => gate_share::gate_share(rest),
         ["spec-time", ref files @ ..] if !files.is_empty() => spec_time(files),
         ["header"] => {
             println!("{HEADER}");
@@ -82,6 +83,10 @@ fn drive(
     let mut evaluator = NestedPartition::new(&model, &instance).map_err(|e| e.to_string())?;
     let probe = (NestedPartition::probe_addr() & 0xffff) as u16;
     let record = if arm == "bare" {
+        let driver_probe = match trace {
+            Some(_) => bare::run::<true> as *const () as usize,
+            None => bare::run::<false> as *const () as usize,
+        };
         let run = match trace {
             Some(lines) => bare::run::<true>(&mut evaluator, instance.unit, &setting, lines),
             None => bare::run::<false>(&mut evaluator, instance.unit, &setting, 0),
@@ -99,6 +104,7 @@ fn drive(
             best_bits: run.best.to_bits(),
             secs: run.secs,
             probe,
+            driver_probe: (driver_probe & 0xffff) as u16,
             arm: Arm::Bare {
                 improves: run.improves,
                 hash: trace.map(|_| run.hash),
@@ -117,6 +123,8 @@ fn drive(
             best_bits: run.best.to_bits(),
             secs: run.secs,
             probe,
+            driver_probe: (foundation::run::<NestedPartition> as *const () as usize & 0xffff)
+                as u16,
             arm: Arm::Kumiko {
                 gate_best_updates: run.gate_best_updates,
                 gate_submitted: run.gate_submitted,

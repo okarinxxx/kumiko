@@ -50,6 +50,7 @@ impl Hash {
 /// # Panics
 ///
 /// 初期解が実行不能のとき。
+#[inline(never)]
 pub fn run<const TRACE: bool>(
     evaluator: &mut NestedPartition,
     unit: f64,

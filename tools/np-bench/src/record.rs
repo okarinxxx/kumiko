@@ -14,7 +14,7 @@ use std::str::FromStr;
 use kumiko::search::FullEvaluations;
 
 /// CSV の見出し。
-pub const HEADER: &str = "arm,instance,seed,stages,trials,feasible,accepted,improves,gate_best_updates,best_bits,secs,us_per_trial,full_initial,full_candidates,full_misses,full_periodic,gate_submitted,gate_secs,us_per_trial_excl_gate,probe,hash";
+pub const HEADER: &str = "arm,instance,seed,stages,trials,feasible,accepted,improves,gate_best_updates,best_bits,secs,us_per_trial,full_initial,full_candidates,full_misses,full_periodic,gate_submitted,gate_secs,us_per_trial_excl_gate,probe,driver_probe,hash";
 
 /// 腕ごとに違う欄。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +59,8 @@ pub struct Record {
     pub secs: f64,
     /// 評価器の熱い関数の番地の下 16 ビット。
     pub probe: u16,
+    /// 腕の駆動の関数 (素の駆動のループの関数、既定の求解を呼ぶ関数) の番地の下 16 ビット。
+    pub driver_probe: u16,
     pub arm: Arm,
 }
 
@@ -107,7 +109,7 @@ impl fmt::Display for Record {
         };
         write!(
             f,
-            "{},{},{},{},{},{},{},{},{},{:016x},{:.9},{:.4},{},{},{},{},{},{},{:.4},{:04x},{}",
+            "{},{},{},{},{},{},{},{},{},{:016x},{:.9},{:.4},{},{},{},{},{},{},{:.4},{:04x},{:04x},{}",
             self.arm.name(),
             self.instance,
             self.seed,
@@ -128,6 +130,7 @@ impl fmt::Display for Record {
             gate_secs.map_or_else(|| "-".to_owned(), |secs| format!("{secs:.9}")),
             self.us_per_trial_excl_gate(),
             self.probe,
+            self.driver_probe,
             hash.unwrap_or_else(|| "-".to_owned()),
         )
     }
@@ -152,6 +155,11 @@ fn required<T>(label: &str, value: Option<T>) -> Result<T, String> {
 
 fn hex(label: &str, text: &str) -> Result<u64, String> {
     u64::from_str_radix(text, 16)
+        .map_err(|_| format!("欄 {label} の値 `{text}` を 16 進で読めません"))
+}
+
+fn address(label: &str, text: &str) -> Result<u16, String> {
+    u16::from_str_radix(text, 16)
         .map_err(|_| format!("欄 {label} の値 `{text}` を 16 進で読めません"))
 }
 
@@ -182,6 +190,7 @@ impl FromStr for Record {
             gate_secs,
             _us_per_trial_excl_gate,
             probe,
+            driver_probe,
             hash,
         ] = cells[..]
         else {
@@ -229,8 +238,8 @@ impl FromStr for Record {
             accepted: field("accepted", accepted)?,
             best_bits: hex("best_bits", best_bits)?,
             secs: field("secs", secs)?,
-            probe: u16::from_str_radix(probe, 16)
-                .map_err(|_| format!("欄 probe の値 `{probe}` を 16 進で読めません"))?,
+            probe: address("probe", probe)?,
+            driver_probe: address("driver_probe", driver_probe)?,
             arm,
         })
     }

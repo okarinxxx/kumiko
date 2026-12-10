@@ -31,7 +31,12 @@ version = "0.0.0"
 dependencies = [
  "kumiko",
  "nested-partition",
+ "pad",
 ]
+
+[[package]]
+name = "pad"
+version = "0.0.0"
 
 [[package]]
 name = "proc-macro2"

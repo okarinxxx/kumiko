@@ -1,11 +1,13 @@
 //! 走らせ役。配置の複製 4 本をビルドし、6 構成 × 複製 × 腕 2 つを交互に走らせて、表に出す。
 //!
-//! - 複製は feature `pad1`〜`pad3` で作る (複製 0 は feature 無し)。走っている自分自身を上書きしないよう、
+//! - 複製は feature `pad1`〜`pad3` で作る (複製 0 は feature 無し。詰め物は `pad` クレート)。走っている自分自身を上書きしないよう、
 //!   `target/np-bench-build/` へ別にビルドして、`target/np-bench/` に写す。
-//! - 子プロセスは `cmd /c start /wait /b /high /affinity <マスク>` で、優先度を上げて 1 つのコアに固定する。
-//!   固定できなければ、その旨を出して普通に走らせる。
+//! - 子プロセスは `cmd /c start /wait /b /high /affinity <マスク>` で、優先度を上げて 1 つの論理プロセッサに固定する。
+//!   最初の走りで固定できなければ、全ての走りを固定なしで走らせて、数字を仮とする。途中で固定できなくなったら止める。
 //! - 腕の順は、巡と複製の番号の偶奇で入れ替える (1 巡でも、2 つの腕が走る順の偏りが釣り合う)。
 //! - 数字は、構成 × 腕ごとに、全ての複製と巡の値を集めて取る。
+//! - 機械の様子 (CPU の使用率と、動いている `cargo`・`rustc`) を、走らせる前・構成が終わるたび・走らせた後に取る。
+//!   どれか 1 回でも静かでなければ、数字を仮とする。
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -15,7 +17,7 @@ use std::process::Command;
 use crate::record::{Arm, HEADER, Record};
 
 /// 構成と段の数 (試作と同じ)。
-const CONFIGS: [(&str, u64); 6] = [
+pub(crate) const CONFIGS: [(&str, u64); 6] = [
     ("small_100_10", 30_000),
     ("small_270_36", 30_000),
     ("medium_100_10", 60_000),
@@ -28,17 +30,22 @@ const SEED: u64 = 1;
 const ARMS: [&str; 2] = ["bare", "kumiko"];
 /// 既定で固定する論理プロセッサ (下から 6 番目)。
 const DEFAULT_AFFINITY: u64 = 0x40;
-/// 機械の忙しさを取る回数 (1 秒おき)。
-const BUSY_SAMPLES: u32 = 5;
+/// 走らせる前と後に、CPU の使用率を取る回数 (1 秒おき)。
+const BUSY_SAMPLES_AT_ENDS: u32 = 5;
+/// 構成が終わるたびに、CPU の使用率を取る回数 (1 秒おき)。
+const BUSY_SAMPLES_BETWEEN: u32 = 2;
+/// CPU 全体の平均がこれ以下なら、静かと見る (%)。
+const QUIET_TOTAL: f64 = 10.0;
+/// 固定した論理プロセッサと物理コアを分け合う論理プロセッサの最大がこれ以下なら、静かと見る (%)。
+const QUIET_SIBLING: f64 = 20.0;
 
 const USAGE: &str =
-    "使い方: np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>] [--no-build]";
+    "使い方: np-bench measure [--rounds N] [--out <csv>] [--affinity <16 進のマスク>]";
 
 struct Options {
     rounds: u32,
     out: Option<PathBuf>,
     affinity: u64,
-    build: bool,
 }
 
 fn options(args: &[&str]) -> Result<Options, String> {
@@ -46,7 +53,6 @@ fn options(args: &[&str]) -> Result<Options, String> {
         rounds: 3,
         out: None,
         affinity: DEFAULT_AFFINITY,
-        build: true,
     };
     let mut args = args.iter();
     while let Some(&flag) = args.next() {
@@ -76,7 +82,6 @@ fn options(args: &[&str]) -> Result<Options, String> {
                         format!("--affinity の値 `{text}` を 0 でない 16 進数として読めません")
                     })?;
             }
-            "--no-build" => options.build = false,
             _ => return Err(format!("`{flag}` は使えません。{USAGE}")),
         }
     }
@@ -130,9 +135,13 @@ fn build_replicas(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 子プロセスの固定。
-struct Pin {
-    mask: Option<u64>,
+/// 子プロセスの固定。最初の走りで、固定できるかどうかが決まる。
+enum Pin {
+    /// まだ 1 回も走らせていない。
+    Untried(u64),
+    Pinned(u64),
+    /// 固定できなかった。理由を持つ。
+    Unpinned(String),
 }
 
 fn launch(
@@ -141,19 +150,25 @@ fn launch(
     instance: &Path,
     stages: u64,
     pin: &mut Pin,
-    notes: &mut Vec<String>,
 ) -> Result<Record, String> {
-    if let Some(mask) = pin.mask {
-        match launch_pinned(exe, arm, instance, stages, mask) {
-            Ok(record) => return Ok(record),
-            Err(why) => {
-                notes.push(format!(
-                    "優先度・コアの固定で走らせられませんでした (以後は普通に走らせます): {why}"
-                ));
-                pin.mask = None;
+    match *pin {
+        Pin::Pinned(mask) => launch_pinned(exe, arm, instance, stages, mask)
+            .map_err(|why| format!("途中で、固定して走らせられなくなりました: {why}")),
+        Pin::Untried(mask) => match launch_pinned(exe, arm, instance, stages, mask) {
+            Ok(record) => {
+                *pin = Pin::Pinned(mask);
+                Ok(record)
             }
-        }
+            Err(why) => {
+                *pin = Pin::Unpinned(why);
+                launch_plain(exe, arm, instance, stages)
+            }
+        },
+        Pin::Unpinned(_) => launch_plain(exe, arm, instance, stages),
     }
+}
+
+fn launch_plain(exe: &Path, arm: &str, instance: &Path, stages: u64) -> Result<Record, String> {
     parse_output(
         Command::new(exe)
             .args(["run", arm])
@@ -206,41 +221,59 @@ fn parse_output(output: std::io::Result<std::process::Output>) -> Result<Record,
     line.parse()
 }
 
-/// 機械全体の CPU 使用率 (%)。`typeperf` で 1 秒おきに取る。
+/// CPU の使用率 (%)。`typeperf` で 1 秒おきに取る。
 struct Busy {
+    /// 機械全体の平均。
     mean: f64,
+    /// 機械全体の最大。
     max: f64,
+    /// 固定した論理プロセッサと物理コアを分け合う論理プロセッサの最大。
+    sibling_max: f64,
 }
 
-fn busy() -> Result<Busy, String> {
+/// 固定した論理プロセッサと物理コアを分け合う論理プロセッサの番号。マスクが 1 つの論理プロセッサでなければ決まらない。
+///
+/// 偶数番とその次の番が 1 つの物理コアに載る機械を前提にする (基準の環境がそうである)。
+fn sibling(mask: u64) -> Option<u32> {
+    (mask.count_ones() == 1).then(|| mask.trailing_zeros() ^ 1)
+}
+
+fn busy(sibling: Option<u32>, samples: u32) -> Result<Busy, String> {
+    let sibling = sibling.ok_or_else(|| {
+        "固定のマスクが 1 つの論理プロセッサでないので、物理コアを分け合う相手が決まりません"
+            .to_owned()
+    })?;
     let output = Command::new("typeperf")
         .args([
             r"\Processor(_Total)\% Processor Time",
+            &format!(r"\Processor({sibling})\% Processor Time"),
             "-sc",
-            &BUSY_SAMPLES.to_string(),
+            &samples.to_string(),
         ])
         .output()
         .map_err(|e| format!("typeperf を起動できません: {e}"))?;
     let text = String::from_utf8_lossy(&output.stdout);
-    let values: Vec<f64> = text
+    let rows: Vec<(f64, f64)> = text
         .lines()
-        .filter_map(|line| line.split("\",\"").nth(1))
-        .filter_map(|cell| cell.trim_matches('"').parse().ok())
+        .filter_map(|line| {
+            let mut cells = line
+                .split("\",\"")
+                .skip(1)
+                .map(|cell| cell.trim_matches('"').trim().parse::<f64>());
+            match (cells.next(), cells.next()) {
+                (Some(Ok(total)), Some(Ok(sibling))) => Some((total, sibling)),
+                _ => None,
+            }
+        })
         .collect();
-    if values.is_empty() {
+    if rows.is_empty() {
         return Err("typeperf の出力から値を読めません".to_owned());
     }
     Ok(Busy {
-        mean: values.iter().sum::<f64>() / values.len() as f64,
-        max: values.iter().copied().fold(f64::MIN, f64::max),
+        mean: rows.iter().map(|row| row.0).sum::<f64>() / rows.len() as f64,
+        max: rows.iter().map(|row| row.0).fold(f64::MIN, f64::max),
+        sibling_max: rows.iter().map(|row| row.1).fold(f64::MIN, f64::max),
     })
-}
-
-fn busy_text(busy: &Result<Busy, String>) -> String {
-    match busy {
-        Ok(busy) => format!("平均 {:.1}%・最大 {:.1}%", busy.mean, busy.max),
-        Err(why) => format!("取れませんでした ({why})"),
-    }
 }
 
 /// 動いている `cargo`・`rustc` のプロセスの数。`tasklist` で数える。
@@ -260,52 +293,77 @@ fn builders() -> Result<usize, String> {
         .count())
 }
 
-/// CPU 全体の平均がこれ以下なら、静かと見る (%)。
-const QUIET_BUSY: f64 = 10.0;
-
-/// 走らせる前か後の、機械の様子。
+/// ある時点の、機械の様子。
 struct Machine {
+    /// いつ取ったか。
+    when: String,
     busy: Result<Busy, String>,
     builders: Result<usize, String>,
 }
 
 impl Machine {
-    fn look() -> Self {
+    fn look(when: String, sibling: Option<u32>, samples: u32) -> Self {
         Self {
+            when,
             builders: builders(),
-            busy: busy(),
+            busy: busy(sibling, samples),
         }
     }
 
     fn quiet(&self) -> bool {
         matches!(self.builders, Ok(0))
-            && self.busy.as_ref().is_ok_and(|busy| busy.mean <= QUIET_BUSY)
+            && self
+                .busy
+                .as_ref()
+                .is_ok_and(|busy| busy.mean <= QUIET_TOTAL && busy.sibling_max <= QUIET_SIBLING)
     }
 
-    fn text(&self) -> String {
+    fn line(&self) -> String {
+        let busy = match &self.busy {
+            Ok(busy) => format!(
+                "CPU 全体 平均 {:.1}%・最大 {:.1}%、物理コアを分け合う論理プロセッサ 最大 {:.1}%",
+                busy.mean, busy.max, busy.sibling_max
+            ),
+            Err(why) => format!("CPU の使用率は取れませんでした ({why})"),
+        };
         let builders = match &self.builders {
             Ok(count) => format!("{count} 個"),
             Err(why) => format!("数えられませんでした ({why})"),
         };
         format!(
-            "CPU 全体 {}、動いている cargo・rustc のプロセス {builders}",
-            busy_text(&self.busy)
+            "{}の機械: {busy}、動いている cargo・rustc のプロセス {builders}",
+            self.when
         )
     }
 }
 
-/// 数字を判定に使えるかどうかの 1 行。静かでなければ、仮の数字と書く。
-fn quietness(before: &Machine, after: &Machine) -> String {
+/// 数字を判定に使えるかどうか。静かでなければ、仮の数字と書いて、静かでなかった確認を並べる。
+fn quietness(watch: &[Machine], pin: &Pin) -> String {
     let rule = format!(
-        "走らせる前と後の両方で、cargo・rustc のプロセスが 0 個で、CPU 全体の平均が {QUIET_BUSY}% 以下"
+        "走らせる前・構成が終わるたび・走らせた後の {} 回の確認の全てで、cargo・rustc のプロセスが 0 個、CPU 全体の平均が {QUIET_TOTAL}% 以下、固定した論理プロセッサと物理コアを分け合う論理プロセッサの最大が {QUIET_SIBLING}% 以下。かつ、全ての走りを固定できた",
+        watch.len()
     );
-    if before.quiet() && after.quiet() {
-        format!("機械は静かでした ({rule})。")
-    } else {
-        format!(
-            "**数字は全て仮です。** 機械が静かだと確かめられませんでした (静かと見る条件: {rule})。速さの良し悪しを、この数字で判断しないでください。"
-        )
+    let noisy: Vec<&Machine> = watch.iter().filter(|machine| !machine.quiet()).collect();
+    let pinned = matches!(pin, Pin::Pinned(_));
+    if noisy.is_empty() && pinned {
+        return format!("機械は静かでした ({rule})。\n");
     }
+    let mut out = format!(
+        "**数字は全て仮です。** 機械が静かだと確かめられませんでした (静かと見る条件: {rule})。速さの良し悪しを、この数字で判断しないでください。\n"
+    );
+    if !pinned {
+        let _ = writeln!(out, "- 走りを固定できませんでした。");
+    }
+    let _ = writeln!(
+        out,
+        "- 静かでなかった確認は {} 回のうち {} 回。",
+        watch.len(),
+        noisy.len()
+    );
+    for machine in noisy {
+        let _ = writeln!(out, "  - {}", machine.line());
+    }
+    out
 }
 
 struct Sample {
@@ -366,7 +424,7 @@ fn same_work(samples: &[Sample], config: usize, arm: &str) -> bool {
     keys.len() <= 1
 }
 
-fn table(samples: &[Sample], options: &Options, notes: &[String], quietness: &str) -> String {
+fn table(samples: &[Sample], options: &Options, quietness: &str) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "\n{quietness}");
     let _ = writeln!(
@@ -482,30 +540,36 @@ fn table(samples: &[Sample], options: &Options, notes: &[String], quietness: &st
 
     let _ = writeln!(
         out,
-        "\n## 配置の複製 (評価器の熱い関数の番地の下 16 ビット)\n"
+        "\n## 配置の複製 (番地の下 16 ビット。かっこの中は下 6 ビットで、64 バイトの中の位置)\n"
     );
     let _ = writeln!(
         out,
-        "| 複製 | 番地の下 16 ビット | 下 6 ビット (64 バイトの中の位置) |"
+        "評価器の熱い関数と、腕ごとの駆動の関数 (素の駆動のループの関数、既定の求解を呼ぶ関数) の番地。複製ごとに違えば、詰め物がその関数に効いている。\n"
     );
-    let _ = writeln!(out, "|---|---|---|");
+    let _ = writeln!(out, "| 複製 | 評価器の熱い関数 | 素の駆動 | 既定の求解 |");
+    let _ = writeln!(out, "|---|---|---|---|");
     for replica in 0..REPLICAS {
-        let probes: BTreeSet<u16> = samples
-            .iter()
-            .filter(|sample| sample.replica == replica)
-            .map(|sample| sample.record.probe)
-            .collect();
-        let text = |f: &dyn Fn(u16) -> String| {
-            probes.iter().map(|&p| f(p)).collect::<Vec<_>>().join(" / ")
+        let addresses = |arm: Option<&str>, of: &dyn Fn(&Record) -> u16| {
+            let distinct: BTreeSet<u16> = samples
+                .iter()
+                .filter(|sample| sample.replica == replica)
+                .filter(|sample| arm.is_none_or(|arm| sample.record.arm.name() == arm))
+                .map(|sample| of(&sample.record))
+                .collect();
+            distinct
+                .iter()
+                .map(|address| format!("{address:04x} ({:02x})", address & 0x3f))
+                .collect::<Vec<_>>()
+                .join(" / ")
         };
         let _ = writeln!(
             out,
-            "| {replica} | {} | {} |",
-            text(&|p| format!("{p:04x}")),
-            text(&|p| format!("{:02x}", p & 0x3f))
+            "| {replica} | {} | {} | {} |",
+            addresses(None, &|record| record.probe),
+            addresses(Some("bare"), &|record| record.driver_probe),
+            addresses(Some("kumiko"), &|record| record.driver_probe),
         );
     }
-
     let _ = writeln!(out, "\n## 確かめ\n");
     for (config, (name, _)) in CONFIGS.iter().enumerate() {
         for arm in ARMS {
@@ -515,6 +579,33 @@ fn table(samples: &[Sample], options: &Options, notes: &[String], quietness: &st
                     "- 警告: {name} の {arm} は、複製・巡によって試行・実行可能・受理・最良値が違います。同じ仕事を測っていません。"
                 );
             }
+        }
+    }
+    for (config, (name, _)) in CONFIGS.iter().enumerate() {
+        let work = |arm: &'static str| -> BTreeSet<(u64, u64, u64)> {
+            runs(samples, config, arm)
+                .map(|record| (record.trials, record.feasible, record.accepted))
+                .collect()
+        };
+        if work("bare") != work("kumiko") {
+            let _ = writeln!(
+                out,
+                "- 警告: {name} は、2 つの腕で試行・実行可能・受理が違います。同じ仕事を比べていません。"
+            );
+        }
+    }
+    for arm in ARMS {
+        let distinct: BTreeSet<u16> = samples
+            .iter()
+            .filter(|sample| sample.record.arm.name() == arm)
+            .map(|sample| sample.record.driver_probe)
+            .collect();
+        if distinct.len() < REPLICAS {
+            let _ = writeln!(
+                out,
+                "- 警告: {arm} の駆動の関数の番地が、複製 {REPLICAS} 本で {} 通りしかありません。詰め物が駆動の関数に効いていません。",
+                distinct.len()
+            );
         }
     }
     let _ = writeln!(
@@ -530,9 +621,6 @@ fn table(samples: &[Sample], options: &Options, notes: &[String], quietness: &st
             "いいえ (上の警告)"
         }
     );
-    for note in notes {
-        let _ = writeln!(out, "- 注: {note}");
-    }
     out
 }
 
@@ -552,24 +640,12 @@ fn csv(samples: &[Sample]) -> String {
 pub fn measure(args: &[&str]) -> Result<(), String> {
     let options = options(args)?;
     let root = workspace_root();
-    if options.build {
-        build_replicas(&root)?;
-    }
-    for replica in 0..REPLICAS {
-        let path = replica_path(&root, replica);
-        if !path.exists() {
-            return Err(format!(
-                "{} がありません。--no-build を外して、複製をビルドしてください",
-                path.display()
-            ));
-        }
-    }
-    let before = Machine::look();
-    println!("走らせる前の機械: {}", before.text());
-    let mut pin = Pin {
-        mask: Some(options.affinity),
-    };
-    let mut notes = Vec::new();
+    build_replicas(&root)?;
+    let sibling = sibling(options.affinity);
+    let before = Machine::look("走らせる前".to_owned(), sibling, BUSY_SAMPLES_AT_ENDS);
+    println!("{}", before.line());
+    let mut watch = vec![before];
+    let mut pin = Pin::Untried(options.affinity);
     let mut samples = Vec::new();
     let total = options.rounds as usize * CONFIGS.len() * REPLICAS * ARMS.len();
     for round in 0..options.rounds {
@@ -585,7 +661,6 @@ pub fn measure(args: &[&str]) -> Result<(), String> {
                         &instance,
                         stages,
                         &mut pin,
-                        &mut notes,
                     )
                     .map_err(|why| format!("{name} 複製 {replica} 腕 {arm}: {why}"))?;
                     eprintln!(
@@ -601,21 +676,33 @@ pub fn measure(args: &[&str]) -> Result<(), String> {
                     });
                 }
             }
+            let last = round + 1 == options.rounds && config + 1 == CONFIGS.len();
+            let machine = if last {
+                Machine::look("走らせた後".to_owned(), sibling, BUSY_SAMPLES_AT_ENDS)
+            } else {
+                Machine::look(
+                    format!("巡 {round} の {name} の後"),
+                    sibling,
+                    BUSY_SAMPLES_BETWEEN,
+                )
+            };
+            eprintln!("{}", machine.line());
+            watch.push(machine);
         }
     }
-    let after = Machine::look();
-    println!("走らせた後の機械: {}", after.text());
+    if let Some(after) = watch.last() {
+        println!("{}", after.line());
+    }
     println!(
         "固定: {}",
-        match pin.mask {
-            Some(mask) => format!("優先度 high・論理プロセッサのマスク 0x{mask:x} に固定"),
-            None => "できませんでした (普通に走らせた。理由は下の注)".to_owned(),
+        match &pin {
+            Pin::Pinned(mask) =>
+                format!("全ての走りを、優先度 high・論理プロセッサのマスク 0x{mask:x} に固定"),
+            Pin::Unpinned(why) => format!("できませんでした (全ての走りを普通に走らせた): {why}"),
+            Pin::Untried(_) => "走らせていません".to_owned(),
         }
     );
-    print!(
-        "{}",
-        table(&samples, &options, &notes, &quietness(&before, &after))
-    );
+    print!("{}", table(&samples, &options, &quietness(&watch, &pin)));
     if let Some(path) = &options.out {
         std::fs::write(path, csv(&samples))
             .map_err(|e| format!("{} を書けません: {e}", path.display()))?;
