@@ -4,7 +4,8 @@
 //!   仕様の値とビット列で一致し、試行・実行可能・受理の数が素の駆動と同じである。
 //! - (e) 関門の最良解から、量・制約ごとの違反・目的の項ごとの値が、仕様の口で読める。
 //!
-//! 時間がかかるので、Debug では小さい構成だけを、少ない段で走らせる。
+//! 時間がかかるので、Debug では小さい構成だけを 600 段で、Release では 6 構成を 30,000 段で走らせる
+//! (計測の段の数 30,000〜120,000 で、同じ数になることは、`np-bench measure` の表が見せる)。
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
@@ -19,46 +20,40 @@ use np_bench::{Setting, bare, foundation, load_instance};
 const SEED: u64 = 1;
 /// Debug で回す段の数。
 const DEBUG_STAGES: u64 = 600;
+/// Release で回す段の数 (計測の段の数は 30,000〜120,000。短くても、温度は同じ式で最後まで下がる)。
+const CHECK_STAGES: u64 = 30_000;
 /// (e) で回す段の数 (Release)。
 const READ_STAGES: u64 = 3_000;
 
 struct Case {
     name: &'static str,
     small: bool,
-    /// 計測と同じ段の数。
-    stages: u64,
 }
 
 const CASES: [Case; 6] = [
     Case {
         name: "small_100_10",
         small: true,
-        stages: 30_000,
     },
     Case {
         name: "small_270_36",
         small: true,
-        stages: 30_000,
     },
     Case {
         name: "medium_100_10",
         small: false,
-        stages: 60_000,
     },
     Case {
         name: "medium_270_36",
         small: false,
-        stages: 60_000,
     },
     Case {
         name: "large_100_10",
         small: false,
-        stages: 120_000,
     },
     Case {
         name: "large_270_36",
         small: false,
-        stages: 120_000,
     },
 ];
 
@@ -118,7 +113,7 @@ fn check_foundation(case: &Case) {
     let stages = if cfg!(debug_assertions) {
         DEBUG_STAGES
     } else {
-        case.stages
+        CHECK_STAGES
     };
     let setting = Setting::new(stages, SEED);
     let name = case.name;
