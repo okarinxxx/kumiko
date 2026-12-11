@@ -13,7 +13,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use known_holes::{HoleFinding, KnownHoles};
-use parts::Partition;
+use parts::{Partition, SourceDir};
 use serde_json::Value;
 
 use crate::unsafe_check::{self, CrateInfo, CrateKind, Files, Finding, Record, row, table};
@@ -62,11 +62,13 @@ struct Context {
     unsafe_facts: UnsafeFacts,
 }
 
-fn source_dirs(foundation: &[CrateInfo]) -> Vec<String> {
+fn source_dirs(foundation: &[CrateInfo]) -> Vec<SourceDir> {
     foundation
         .iter()
-        .map(|krate| Path::new(&krate.dir).join("src"))
-        .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+        .map(|krate| SourceDir {
+            krate: krate.name.clone(),
+            dir: format!("{}/src", krate.dir),
+        })
         .collect()
 }
 
@@ -87,6 +89,7 @@ fn foundation_dependencies(metadata: &Value, foundation: &[CrateInfo]) -> Vec<St
         }
         for dependency in package["dependencies"].as_array().into_iter().flatten() {
             if dependency["kind"].is_null()
+                && !is_foundation_crate_of_this_workspace(dependency, metadata, foundation)
                 && let Some(dependency) = dependency["name"].as_str()
             {
                 found.push(format!("{name} → {dependency}"));
@@ -94,6 +97,24 @@ fn foundation_dependencies(metadata: &Value, foundation: &[CrateInfo]) -> Vec<St
         }
     }
     found
+}
+
+fn is_foundation_crate_of_this_workspace(
+    dependency: &Value,
+    metadata: &Value,
+    foundation: &[CrateInfo],
+) -> bool {
+    let (Some(name), Some(path), Some(workspace_root)) = (
+        dependency["name"].as_str(),
+        dependency["path"].as_str(),
+        metadata["workspace_root"].as_str(),
+    ) else {
+        return false;
+    };
+    dependency["source"].is_null()
+        && foundation.iter().any(|krate| {
+            krate.name == name && Path::new(path) == Path::new(workspace_root).join(&krate.dir)
+        })
 }
 
 impl Context {
@@ -323,7 +344,10 @@ fn run_coverage(context: &Context) -> Result<Outcome, String> {
     let lcov = fs::read_to_string(&lcov_path)
         .map_err(|e| format!("{} を読めません: {e}", lcov_path.display()))?;
     let source_dirs = source_dirs(&context.foundation);
-    let source_dirs: Vec<&str> = source_dirs.iter().map(String::as_str).collect();
+    let source_dirs: Vec<&str> = source_dirs
+        .iter()
+        .map(|source| source.dir.as_str())
+        .collect();
     let root = context.root.to_string_lossy();
     let report = coverage::parse(&lcov, &root, &source_dirs);
     if report.files.is_empty() {
@@ -366,6 +390,7 @@ fn mutants_command(context: &Context, scope: &MutantsScope) -> Command {
     let mut command = tools::command(&context.root, &tools::MUTANTS);
     for krate in &context.foundation {
         command.args(["--package", &krate.name]);
+        command.args(["--test-package", &krate.name]);
     }
     command.arg("--no-config");
     if let MutantsScope::Part { files, .. } = scope {
@@ -517,7 +542,7 @@ fn miri_step(facts: &UnsafeFacts) -> (Outcome, String) {
         return (
             Outcome::Failed,
             format!(
-                "基盤のクレートに依存があります: {}。依存の中の unsafe は、記録にも unsafe の検査にも出ません。\
+                "基盤のクレートに、基盤の外への依存があります: {}。依存の中の unsafe は、記録にも unsafe の検査にも出ません。\
                  Miri を置くか、依存に unsafe が無いことを確かめる規則を決めて、この段に足してください\n",
                 facts.foundation_dependencies.join("、")
             ),
@@ -526,7 +551,7 @@ fn miri_step(facts: &UnsafeFacts) -> (Outcome, String) {
     (
         Outcome::NoTarget,
         "Miri を置いていません。基盤に unsafe が無く (記録 0 件、unsafe の検査の指摘 0 件)、\
-         依存も無いので、見る対象がありません\n"
+         基盤の外への依存も無いので、見る対象がありません\n"
             .to_string(),
     )
 }
@@ -626,6 +651,60 @@ mod tests {
         assert_eq!(
             foundation_dependencies(&metadata, &foundation),
             ["base → fastmath"]
+        );
+    }
+
+    fn foundation_crate(name: &str) -> CrateInfo {
+        CrateInfo {
+            name: name.into(),
+            kind: Some(CrateKind::Foundation),
+            edition: "2024".into(),
+            dir: format!("crates/{name}"),
+            roots: vec![],
+        }
+    }
+
+    #[test]
+    fn a_dependency_on_another_foundation_crate_of_the_workspace_is_not_listed() {
+        let metadata: Value = serde_json::from_str(
+            r#"{"workspace_root": "/work/tree", "packages": [
+                {"name": "base", "dependencies": [
+                    {"name": "base-core", "kind": null, "source": null,
+                     "path": "/work/tree/crates/base-core"}]},
+                {"name": "base-core", "dependencies": []}]}"#,
+        )
+        .unwrap();
+        let foundation = [foundation_crate("base"), foundation_crate("base-core")];
+        assert_eq!(
+            foundation_dependencies(&metadata, &foundation),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn dependencies_that_leave_the_foundation_are_still_listed() {
+        let metadata: Value = serde_json::from_str(
+            r#"{"workspace_root": "/work/tree", "packages": [
+                {"name": "base", "dependencies": [
+                    {"name": "helper", "kind": null, "source": null,
+                     "path": "/work/tree/tools/helper"},
+                    {"name": "base-core", "kind": null,
+                     "source": "registry+https://github.com/rust-lang/crates.io-index"},
+                    {"name": "base-core", "kind": null, "source": null,
+                     "path": "/elsewhere/crates/base-core"},
+                    {"name": "fastmath", "kind": null,
+                     "source": "registry+https://github.com/rust-lang/crates.io-index"}]}]}"#,
+        )
+        .unwrap();
+        let foundation = [foundation_crate("base"), foundation_crate("base-core")];
+        assert_eq!(
+            foundation_dependencies(&metadata, &foundation),
+            [
+                "base → helper",
+                "base → base-core",
+                "base → base-core",
+                "base → fastmath"
+            ]
         );
     }
 

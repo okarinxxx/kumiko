@@ -9,51 +9,68 @@ use super::known_holes::{Counts, HoleKind, KnownHoles, PATH};
 use super::{Context, MutantsScope, mutants_command, tools};
 use crate::unsafe_check::{row, table};
 
-const ROOT_PART: &str = "root";
 const GITHUB_OUTPUT: &str = "GITHUB_OUTPUT";
 
 type MutantsPerFile = BTreeMap<String, usize>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceDir {
+    pub krate: String,
+    pub dir: String,
+}
+
 #[derive(Debug)]
 pub struct Partition {
-    source_dirs: Vec<String>,
+    source_dirs: Vec<SourceDir>,
     module_dirs: BTreeSet<String>,
     parts: BTreeMap<String, Vec<String>>,
 }
 
-fn path_in_source_dir<'a>(source_dirs: &[String], path: &'a str) -> Option<&'a str> {
-    source_dirs
-        .iter()
-        .find_map(|dir| path.strip_prefix(dir.as_str())?.strip_prefix('/'))
+struct Located<'a> {
+    krate: &'a str,
+    path_in_src: &'a str,
 }
 
-fn part_of<'a>(path_in_src: &'a str, module_dirs: &BTreeSet<String>) -> &'a str {
-    if let Some((module, _)) = path_in_src.split_once('/') {
+fn locate<'a>(source_dirs: &'a [SourceDir], path: &'a str) -> Option<Located<'a>> {
+    source_dirs.iter().find_map(|source| {
+        let path_in_src = path.strip_prefix(source.dir.as_str())?.strip_prefix('/')?;
+        Some(Located {
+            krate: &source.krate,
+            path_in_src,
+        })
+    })
+}
+
+fn part_of<'a>(located: &Located<'a>, module_dirs: &BTreeSet<String>) -> &'a str {
+    if let Some((module, _)) = located.path_in_src.split_once('/') {
         return module;
     }
-    match path_in_src.strip_suffix(".rs") {
+    match located.path_in_src.strip_suffix(".rs") {
         Some(stem) if module_dirs.contains(stem) => stem,
-        _ => ROOT_PART,
+        _ => located.krate,
     }
 }
 
 impl Partition {
-    pub fn new<'a>(sources: impl IntoIterator<Item = &'a str>, source_dirs: &[String]) -> Self {
-        let inside: Vec<(&str, &str)> = sources
+    pub fn new<'a>(
+        sources: impl IntoIterator<Item = &'a str>,
+        source_dirs: &'a [SourceDir],
+    ) -> Self {
+        let inside: Vec<(&str, Located)> = sources
             .into_iter()
-            .filter_map(|path| Some((path, path_in_source_dir(source_dirs, path)?)))
+            .filter_map(|path| Some((path, locate(source_dirs, path)?)))
             .collect();
         let module_dirs: BTreeSet<String> = inside
             .iter()
-            .filter_map(|(_, path_in_src)| path_in_src.split_once('/'))
+            .filter_map(|(_, located)| located.path_in_src.split_once('/'))
             .map(|(module, _)| module.to_string())
             .collect();
         let mut parts: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (path, path_in_src) in inside {
+        for (path, located) in &inside {
             parts
-                .entry(part_of(path_in_src, &module_dirs).to_string())
+                .entry(part_of(located, &module_dirs).to_string())
                 .or_default()
-                .push(path.to_string());
+                .push((*path).to_string());
         }
         for files in parts.values_mut() {
             files.sort();
@@ -80,8 +97,8 @@ impl Partition {
     }
 
     pub fn owner<'a>(&'a self, path: &'a str) -> Option<&'a str> {
-        let path_in_src = path_in_source_dir(&self.source_dirs, path)?;
-        Some(part_of(path_in_src, &self.module_dirs))
+        let located = locate(&self.source_dirs, path)?;
+        Some(part_of(&located, &self.module_dirs))
     }
 
     fn holds(&self, path: &str) -> bool {
@@ -308,8 +325,15 @@ pub fn run_plan(context: &Context) -> Result<bool, String> {
 mod tests {
     use super::*;
 
-    fn dirs() -> Vec<String> {
-        vec!["crates/kumiko/src".to_string()]
+    fn source_dir(krate: &str) -> SourceDir {
+        SourceDir {
+            krate: krate.to_string(),
+            dir: format!("crates/{krate}/src"),
+        }
+    }
+
+    fn dirs() -> Vec<SourceDir> {
+        vec![source_dir("kumiko")]
     }
 
     const TREE: [&str; 8] = [
@@ -325,6 +349,32 @@ mod tests {
 
     fn partition() -> Partition {
         Partition::new(TREE, &dirs())
+    }
+
+    #[test]
+    fn the_root_files_of_each_foundation_crate_are_a_part_named_after_the_crate() {
+        let dirs = [source_dir("kumiko"), source_dir("kumiko-provenance")];
+        let partition = Partition::new(
+            [
+                "crates/kumiko/src/lib.rs",
+                "crates/kumiko/src/spec/key.rs",
+                "crates/kumiko-provenance/src/lib.rs",
+                "crates/kumiko-provenance/src/hash.rs",
+            ],
+            &dirs,
+        );
+        assert_eq!(partition.names(), ["kumiko", "kumiko-provenance", "spec"]);
+        assert_eq!(
+            partition.files("kumiko-provenance").unwrap(),
+            [
+                "crates/kumiko-provenance/src/hash.rs",
+                "crates/kumiko-provenance/src/lib.rs"
+            ]
+        );
+        assert_eq!(
+            partition.owner("crates/kumiko-provenance/src/gone.rs"),
+            Some("kumiko-provenance")
+        );
     }
 
     #[test]
@@ -354,12 +404,12 @@ mod tests {
     }
 
     #[test]
-    fn a_root_file_without_a_directory_of_its_name_belongs_to_root() {
+    fn a_root_file_without_a_directory_of_its_name_belongs_to_the_part_of_its_crate() {
         let partition = partition();
-        assert_eq!(partition.owner("crates/kumiko/src/lib.rs"), Some("root"));
-        assert_eq!(partition.owner("crates/kumiko/src/util.rs"), Some("root"));
+        assert_eq!(partition.owner("crates/kumiko/src/lib.rs"), Some("kumiko"));
+        assert_eq!(partition.owner("crates/kumiko/src/util.rs"), Some("kumiko"));
         assert_eq!(
-            partition.files("root").unwrap(),
+            partition.files("kumiko").unwrap(),
             ["crates/kumiko/src/lib.rs", "crates/kumiko/src/util.rs"]
         );
     }
@@ -407,17 +457,15 @@ mod tests {
 
     #[test]
     fn same_named_directories_of_several_foundation_crates_merge() {
-        let partition = Partition::new(
-            ["crates/a/src/spec/x.rs", "crates/b/src/spec/y.rs"],
-            &["crates/a/src".to_string(), "crates/b/src".to_string()],
-        );
+        let dirs = [source_dir("a"), source_dir("b")];
+        let partition = Partition::new(["crates/a/src/spec/x.rs", "crates/b/src/spec/y.rs"], &dirs);
         assert_eq!(partition.names(), ["spec"]);
         assert_eq!(partition.files("spec").unwrap().len(), 2);
     }
 
     #[test]
     fn parts_are_listed_in_name_order() {
-        assert_eq!(partition().names(), ["log", "root", "spec"]);
+        assert_eq!(partition().names(), ["kumiko", "log", "spec"]);
     }
 
     #[test]
@@ -454,7 +502,7 @@ mod tests {
     }
 
     fn listed() -> BTreeMap<String, usize> {
-        counts(&[("log", 2), ("root", 0), ("spec", 3)])
+        counts(&[("kumiko", 0), ("log", 2), ("spec", 3)])
     }
 
     #[test]
@@ -464,7 +512,7 @@ mod tests {
 
     #[test]
     fn a_whole_without_mutants_is_a_finding() {
-        let nothing = counts(&[("log", 0), ("root", 0), ("spec", 0)]);
+        let nothing = counts(&[("kumiko", 0), ("log", 0), ("spec", 0)]);
         assert_eq!(
             check_plan(&partition(), &MutantsPerFile::new(), &nothing, []),
             vec![PlanFinding::NoMutants]
@@ -498,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_part_whose_listing_differs_from_its_share_of_the_whole_is_named() {
-        let listed = counts(&[("log", 2), ("root", 0), ("spec", 1)]);
+        let listed = counts(&[("kumiko", 0), ("log", 2), ("spec", 1)]);
         let findings = check_plan(&partition(), &whole(), &listed, []);
         assert_eq!(
             findings,
@@ -550,7 +598,7 @@ mod tests {
             vec![
                 PlanFinding::RecordInEmptyPart {
                     file: "crates/kumiko/src/util.rs".into(),
-                    part: "root".into()
+                    part: "kumiko".into()
                 },
                 PlanFinding::RecordInEmptyPart {
                     file: "crates/kumiko/src/gone/x.rs".into(),
@@ -561,7 +609,7 @@ mod tests {
         let text = findings[0].to_string();
         for expected in [
             "crates/kumiko/src/util.rs",
-            "root",
+            "部分 kumiko ",
             "0 個",
             "消してください",
         ] {
@@ -571,12 +619,12 @@ mod tests {
 
     #[test]
     fn the_output_line_lists_only_parts_with_mutants() {
-        let listed = counts(&[("check", 255), ("log", 173), ("root", 0), ("spec", 581)]);
+        let listed = counts(&[("check", 255), ("kumiko", 0), ("log", 173), ("spec", 581)]);
         assert_eq!(
             github_output_line(&listed),
             r#"parts=["check","log","spec"]"#
         );
-        assert_eq!(github_output_line(&counts(&[("root", 0)])), "parts=[]");
+        assert_eq!(github_output_line(&counts(&[("kumiko", 0)])), "parts=[]");
     }
 
     #[test]
