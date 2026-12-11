@@ -43,8 +43,17 @@ pub struct Classes {
 }
 
 impl Classes {
-    fn total(&self) -> u64 {
-        self.equivalent + self.never_ends + self.unreachable + self.missed + self.unclassified
+    /// 5 つの和。`u64` に収まらなければ `None`。
+    fn total(&self) -> Option<u64> {
+        [
+            self.equivalent,
+            self.never_ends,
+            self.unreachable,
+            self.missed,
+            self.unclassified,
+        ]
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
     }
 }
 
@@ -82,7 +91,7 @@ impl MutationSummary {
     /// # Errors
     ///
     /// 検出・生き残り・時間切れの和が変異の数と違うとき、分類の和が生き残りと時間切れ (検出に数えた分を含む) の和と違うとき、
-    /// 終わらないと分類した数が検出より多いとき。
+    /// 終わらないと分類した数が検出より多いとき、どれかの和が `u64` に収まらないとき。
     pub fn check_sums(&self) -> Result<(), String> {
         let Self {
             mutants,
@@ -91,16 +100,39 @@ impl MutationSummary {
             timed_out,
             classes,
         } = *self;
-        if detected + survived + timed_out != mutants {
+        let outcomes = detected
+            .checked_add(survived)
+            .and_then(|sum| sum.checked_add(timed_out))
+            .ok_or_else(|| {
+                format!(
+                    "検出 {detected}・生き残り {survived}・時間切れ {timed_out} の和が、数えられる範囲 ({}) を超えます",
+                    u64::MAX
+                )
+            })?;
+        if outcomes != mutants {
             return Err(format!(
                 "検出 {detected}・生き残り {survived}・時間切れ {timed_out} の和が、変異の数 {mutants} と違います"
             ));
         }
-        let unsettled = survived + timed_out + classes.never_ends;
-        if classes.total() != unsettled {
+        let unsettled = survived
+            .checked_add(timed_out)
+            .and_then(|sum| sum.checked_add(classes.never_ends))
+            .ok_or_else(|| {
+                format!(
+                    "生き残り {survived}・時間切れ {timed_out}・終わらないと分類した {} の和が、数えられる範囲 ({}) を超えます",
+                    classes.never_ends,
+                    u64::MAX
+                )
+            })?;
+        let classified = classes.total().ok_or_else(|| {
+            format!(
+                "分類の 5 つの数の和が、数えられる範囲 ({}) を超えます",
+                u64::MAX
+            )
+        })?;
+        if classified != unsettled {
             return Err(format!(
-                "分類の和 {} が、生き残り {survived}・時間切れ {timed_out}・終わらないと分類した {} の和 {unsettled} と違います",
-                classes.total(),
+                "分類の和 {classified} が、生き残り {survived}・時間切れ {timed_out}・終わらないと分類した {} の和 {unsettled} と違います",
                 classes.never_ends
             ));
         }
@@ -146,8 +178,9 @@ const MUTATION_KEYS: [&str; 9] = [
 impl Provenance {
     /// 記録の文を読む。誤りは、次のどれかである。
     ///
-    /// - 読めない行 (節の見出しが閉じていない・`キー = 値` の形でない・値が文字列と符号なしの整数と真偽の
-    ///   どれでもない・整数が大きすぎる・文字列が閉じていないか、`\\` と `\"` 以外のエスケープがある)。
+    /// - 読めない行 (節の見出しが閉じていない・節の名前が空か `[` `]` `"` `=` を含む・`キー = 値` の形でない・
+    ///   キーが空・値が文字列と符号なしの整数と真偽のどれでもない・整数が大きすぎる・文字列が閉じていないか、
+    ///   `\\` と `\"` 以外のエスケープがある・文字列の後ろに `#` で始まる注釈でないものがある)。
     /// - 知らない節・知らないキー。
     /// - 同じキーの重複。
     /// - 値の型の違い。
@@ -519,6 +552,26 @@ mod tests {
     }
 
     #[test]
+    fn a_record_whose_sums_overflow_is_a_parse_error_not_a_panic() {
+        let max = u64::MAX;
+        let good = full().to_text();
+        for (broken, needle) in [
+            (
+                good.replace("detected = 18", &format!("detected = {max}"))
+                    .replace("survived = 3", "survived = 1"),
+                "数えられる範囲",
+            ),
+            (
+                good.replace("equivalent = 1", &format!("equivalent = {max}")),
+                "数えられる範囲",
+            ),
+        ] {
+            let error = Provenance::parse(&broken).expect_err(needle);
+            assert!(error.to_string().contains(needle), "{needle}: {error}");
+        }
+    }
+
+    #[test]
     fn the_sums_of_a_mutation_summary_name_what_does_not_add_up() {
         let ok = full().mutation.expect("変異");
         assert_eq!(ok.check_sums(), Ok(()));
@@ -534,6 +587,25 @@ mod tests {
                     ..ok.classes
                 }),
                 "分類の和 5 が",
+            ),
+            (
+                // 検出と生き残りだけで `u64` を超える。
+                MutationSummary {
+                    detected: u64::MAX,
+                    survived: 1,
+                    timed_out: 0,
+                    ..ok
+                },
+                "検出 18446744073709551615・生き残り 1・時間切れ 0 の和が、数えられる範囲",
+            ),
+            (
+                // 分類の 5 つの数の和だけが `u64` を超える。
+                with_classes(Classes {
+                    equivalent: u64::MAX,
+                    unclassified: 1,
+                    ..ok.classes
+                }),
+                "分類の 5 つの数の和が、数えられる範囲",
             ),
             (
                 // 和は合うが、終わらないと分類した数が検出より多い。

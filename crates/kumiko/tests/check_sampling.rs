@@ -116,7 +116,7 @@ fn only_one_trial_in_every_period_is_checked_in_a_release_build_and_every_trial_
     let text = report.to_string();
     assert!(
         text.contains(&format!(
-            "抜き取りの照合: {PERIOD} 試行に 1 回、抜き取った試行 {taken} / 全ての口が一致した試行 {taken}"
+            "抜き取りの照合: {PERIOD} 試行に 1 回、抜き取った試行 {taken} / 止まらずに終わった試行 {taken}"
         )),
         "{text}"
     );
@@ -262,8 +262,9 @@ fn a_sampled_check_compares_the_full_evaluation_that_follows_a_sampled_commit() 
         let sampling = outcome.report().stats.sampling.expect("抜き取りの数");
         assert_eq!(sampling.taken, finding.site.trial);
         assert_eq!(
-            sampling.matched, sampling.taken,
-            "その試行の手を当てた後と確定の後は一致で、食い違うのは、続く一からの評価の口である"
+            sampling.taken - sampling.matched,
+            1,
+            "その試行の手を当てた後と確定の後は一致だが、続く一からの評価の口が止めたので、止まらずに終わっていない"
         );
     }
 }

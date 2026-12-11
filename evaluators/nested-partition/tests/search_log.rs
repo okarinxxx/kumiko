@@ -2,7 +2,7 @@
 //!
 //! 記録に無い項目 (たとえば、変異の検出率が書かれていないとき) は、省かずに「不明」と出る。
 //! 記録がこのビルドのソースと合わないとき (ソースを直して、記録を書き直していないとき) は、記録に由来する
-//! 項目が全て「不明」と出る。ソースと記録が合うことは、`cargo xtask provenance check` が確かめる。
+//! 項目 (ソースのハッシュ・乱歩・変異の検出率・`unsafe` の禁止) を全て「不明」と出す。ソースと記録が合うことは、`cargo xtask provenance check` が確かめる。
 //! 見本を見るには、`cargo test -p nested-partition --test search_log -- --nocapture` を走らせる。
 #![forbid(unsafe_code)]
 

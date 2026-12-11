@@ -3,7 +3,7 @@
 use crate::{ParseError, Provenance};
 
 /// ビルドスクリプト ([`emit_source_hash`](crate::emit_source_hash)) が、ビルドの時のソースのハッシュを埋める環境変数。
-/// 評価器のクレートは `env!` で読む。ビルドスクリプトの無いクレートは、`env!` がコンパイルできない。
+/// 評価器は `built_hash` に `env!("KUMIKO_SOURCE_HASH")` を渡す。`build.rs` が無ければ、この `env!` がコンパイルできない。
 pub const BUILT_HASH_ENV: &str = "KUMIKO_SOURCE_HASH";
 
 /// 記録のソースのハッシュが、このビルドのソースのハッシュと合うか。
@@ -17,9 +17,11 @@ pub enum Fit {
 
 /// 評価器のクレートに埋めた記録と、それがビルドのソースと合うか。
 ///
-/// 合うときだけ、記録の値 ([`Standing::current`]) を出せる。探索のログは、合わなければ、記録に由来する項目を
-/// 全て「不明」と出す。記録が保証するのは、評価器のクレートの中だけである (kumiko の側が変わったことは、
-/// この記録では分からない)。
+/// 合うときだけ、記録の値 ([`Standing::current`]) を出せる。探索のログは、合わなければ、記録に由来する項目
+/// (ソースのハッシュ・乱歩・変異の検出率・`unsafe` の禁止) を全て「不明」と出す。評価器の名前は、合わなくても出る。
+///
+/// 記録が保証する範囲は、評価器のクレートのフォルダの中だけである。kumiko やほかの依存・`Cargo.lock`・ツールチェーンが
+/// 変わったことは、この記録では分からない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Standing {
     record: Provenance,

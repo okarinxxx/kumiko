@@ -407,33 +407,39 @@ fn the_walk_result_and_the_mutation_report_are_recorded_only_for_the_hash_of_the
     assert_eq!(loaded.walk, Some(WALK));
     assert_eq!(loaded.mutation, Some(expected_mutation()));
 
-    // ソースが変わると、同じ入力は、別のハッシュのものになる。入力のほうが新しくても使わない。
+    let old_hash = Source::read(&root).unwrap().hash;
     write(&root, "src/a.rs", "pub fn a() -> u32 {\n    9\n}\n");
+    let assert_not_recorded = |written: &str, loaded: &Provenance| {
+        assert!(written.contains("乱歩: 書きませんでした"), "{written}");
+        assert!(
+            written.contains("別のソースのハッシュ") && written.contains("使いません"),
+            "{written}"
+        );
+        assert!(
+            written.contains("変異の検出率: 書きませんでした"),
+            "{written}"
+        );
+        assert!(
+            written.contains("出力のソースのハッシュ"),
+            "変異の出力も、別のハッシュなら使わない\n{written}"
+        );
+        assert_eq!((loaded.walk, loaded.mutation), (None, None));
+    };
     let written = record(&root);
-    assert!(written.contains("乱歩: 書きませんでした"), "{written}");
-    assert!(
-        written.contains("別のソースのハッシュ") && written.contains("使いません"),
-        "{written}"
-    );
-    assert!(
-        written.contains("変異の検出率: 書きませんでした"),
-        "{written}"
-    );
-    assert!(
-        written.contains("出力のソースのハッシュ"),
-        "変異の出力も、別のハッシュなら使わない\n{written}"
-    );
-    let loaded = load_record(&root);
-    assert_eq!((loaded.walk, loaded.mutation), (None, None));
+    assert_not_recorded(&written, &load_record(&root));
 
-    // 今のソースのハッシュで書き直された入力は、使う。
+    // 古いハッシュのまま書き直した入力は、更新の時刻が今のソースより新しくても使わない。
+    write_walk(&root, &old_hash);
+    write_report(&root, &mutation_report(&old_hash));
+    let written = record(&root);
+    assert_not_recorded(&written, &load_record(&root));
+
     write_inputs(&root);
     record(&root);
     let loaded = load_record(&root);
     assert_eq!(loaded.walk, Some(WALK));
     assert_eq!(loaded.mutation, Some(expected_mutation()));
 
-    // ハッシュの行が無い変異の出力は、使わない。乱歩の結果は、使う。
     let report = mutation_report(&Source::read(&root).unwrap().hash)
         .lines()
         .filter(|line| !line.starts_with("- ソースのハッシュ:"))
@@ -477,8 +483,7 @@ fn a_mutation_report_that_cannot_be_read_is_not_recorded() {
 /// 「不明 (…合わない…)」と出る。記録に由来する値 (ハッシュ・乱歩・変異の検出率・`unsafe` の禁止) は出ない。
 ///
 /// ソースは、`src/`・`tests/`・`data/`・`Cargo.toml` のどれを変えても、ファイルを足しても消しても同じ。
-/// 記録を書き直せば、また値が出る。ビルドは 1 回に数秒かかるので、ビルドの回数を、確かめたいことの数に絞る。
-/// ビルドの種類に依らない確かめなので、Release のテストでは走らせない。
+/// 記録を書き直せば、また値が出る。
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -594,14 +599,12 @@ description = \"変えた\"",
         set(file, original);
     }
 
-    // 全て戻したので、記録と合う。
     assert_eq!(
         item(&log(&root), "乱歩"),
         walk_item,
         "戻せば、記録の値が出る"
     );
 
-    // ソースを直して記録を書き直せば、また値が出る (ハッシュは、前と違う)。
     write(
         &root,
         "src/b.rs",

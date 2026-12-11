@@ -59,8 +59,8 @@ pub enum End {
 /// 焼きなましの結果。[`Display`](fmt::Display) で、人が読む文になる。
 ///
 /// 文の先頭に、来歴の節 ([`Disclosure`]) が付く。評価器の記録は、[`Report::with_provenance`] で付ける。
-/// 付けなければ、記録に由来する項目は、全て「不明」と出る。付けた記録が、評価器のビルドのソースと
-/// 合わないときも、同じである ([`Standing`])。
+/// 付けなければ、記録に由来する項目は、全て「不明」と出る。付けた記録が評価器のビルドのソースと
+/// 合わないときは、評価器の名前のほかは同じく「不明」と出る ([`Standing`])。
 ///
 /// 最良解は持たない。関門が持つ ([`Outcome::best`](crate::solve::Outcome::best))。
 #[derive(Debug, Clone)]
@@ -237,7 +237,6 @@ impl Ledger<'_, '_> {
     }
 
     /// 一からの評価の後の照合。照合が手元にあるとき (Debug のビルドの全ての試行と、抜き取った試行) だけ比べる。
-    /// 仕様の全構築は増えない (確定の写しの評価と比べる)。
     #[inline(always)]
     fn check_full_evaluate<E: Evaluator>(
         &mut self,
@@ -278,7 +277,7 @@ impl Ledger<'_, '_> {
             });
         };
         self.max_drift = self.max_drift.max(relative_difference(incremental, full));
-        // 有限でない値は、Debug のビルドでは照合が先に止める。Release のビルドでは、関門が食い違いとして止める。
+        // 有限でない値は、照合が手元にあれば (Debug の全ての試行と、抜き取った試行) 照合が先に止め、無ければ関門が食い違いとして止める。
         if !full.is_finite() || full < best.value {
             *best = self.submit(evaluator, full, trial)?;
         } else if candidate {
@@ -381,10 +380,10 @@ impl Ledger<'_, '_> {
         self.check = Some(check);
         let settled = self.attempt::<E, true>(evaluator, rng, climb, best, moves, temperature);
         if let (Some(check), Some(sampling)) = (self.check.take(), &mut self.sampling) {
-            // 照合の前に止まった試行 (有限でない値・知らない手の種類) は、照合にかかっていないので数えない。
+            // `taken` は照合の口に届いた試行を数え、`matched` はそのうち止まらずに終えた試行を数える。
             if check.trials() > tried {
                 sampling.taken += 1;
-                sampling.matched += check.matched_trials();
+                sampling.matched += u64::from(settled.is_ok());
             }
         }
         settled
@@ -410,7 +409,7 @@ impl Ledger<'_, '_> {
         }
     }
 
-    /// `cool` の本体。`S` が [`NoSampling`] の版は、抜き取りの数えを持たず、抜き取りの分岐が消える。
+    /// `cool` の本体。
     fn stages_with<E: Evaluator, S: Sampler>(
         &mut self,
         evaluator: &mut E,
@@ -481,7 +480,7 @@ trait Sampler {
     fn is_due(&mut self) -> bool;
 }
 
-/// 抜き取らない。数えを持たず、`is_due` は常に偽で、呼び出しの分岐ごと消える。
+/// 抜き取らない。数えを持たない。
 struct NoSampling;
 
 impl Sampler for NoSampling {

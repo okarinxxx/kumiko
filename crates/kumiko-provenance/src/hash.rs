@@ -62,9 +62,6 @@ fn tree(crate_dir: &Path) -> Result<Tree, String> {
 }
 
 /// ビルドスクリプトが見張るパス。根と、対象の全てのフォルダとファイル (根からの相対のパス)。
-///
-/// ファイルを足すと親のフォルダの更新時刻が変わり、消すとファイルが無くなる。cargo は、フォルダを渡されたときに
-/// 中のフォルダの更新時刻を見ないので、フォルダも 1 つずつ渡す。
 pub(crate) fn watched(crate_dir: &Path) -> Result<Vec<String>, String> {
     let Tree { files, dirs } = tree(crate_dir)?;
     let mut paths = vec![".".to_owned()];
@@ -102,7 +99,7 @@ fn collect(dir: &Path, prefix: &str, out: &mut Tree) -> Result<(), String> {
 }
 
 impl Source {
-    /// 評価器のクレートの根の下の全てのファイルから、ハッシュを取る。
+    /// 評価器のクレートの根の下のファイルから、ハッシュを取る。対象は、このファイルの先頭に書く。
     ///
     /// # Errors
     ///

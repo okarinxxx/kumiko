@@ -11,11 +11,12 @@ pub use evaluator::NestedPartition;
 
 /// この評価器のクレートの来歴の記録 (`provenance.toml`) と、それがこのビルドのソースと合うか。
 /// 探索の結果に [`Report::with_provenance`](kumiko::search::Report::with_provenance) で付けると、
-/// 探索のログの先頭に出る。合わなければ、ログは記録に由来する項目を全て「不明」と出す。
+/// 探索のログの先頭に出る。合わなければ、ログは記録に由来する項目 (ソースのハッシュ・乱歩・変異の検出率・
+/// `unsafe` の禁止) を全て「不明」と出す。
 ///
 /// 記録は `cargo xtask provenance record -p nested-partition` が書き、ソースと合うことは
 /// `cargo xtask provenance check` が確かめる。ビルドの時のソースのハッシュは、`build.rs` が埋める。
-/// 記録が保証するのは、このクレートの中だけである (kumiko の側が変わったことは分からない)。
+/// 記録が保証する範囲は、[`Standing`](kumiko::provenance::Standing) の doc に書く。
 ///
 /// # Panics
 ///

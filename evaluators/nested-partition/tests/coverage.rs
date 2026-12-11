@@ -159,7 +159,7 @@ fn g3_the_coverage_data_together_satisfy_the_requirement() {
 }
 
 /// 合格したときの数を、来歴の記録の入力として書き出す (`cargo xtask provenance record` が読む)。
-/// 書くのは合格したときだけで、Debug の少ない試行の数は書かない。このテストの実行ファイルがビルドされた時の、
+/// このテストの実行ファイルがビルドされた時の、
 /// 評価器のクレートのソースのハッシュを一緒に書く (`record` は、今のソースと同じハッシュのものだけを使う)。
 fn record_walk(pass: &Pass) {
     let result = WalkResult {

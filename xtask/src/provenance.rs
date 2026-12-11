@@ -5,8 +5,8 @@
 //!   (更新の時刻では比べない)。別のハッシュか、ハッシュの無いものは、その項目を書かない
 //!   (探索のログには「不明」と出る)。
 //! - `check`: 評価器のクレートごとに、記録のハッシュが今のソースと合うこと、クレートの根に
-//!   `#![forbid(unsafe_code)]` と `build.rs` があることを確かめる。ソースは、クレートの根の下の全てのファイル
-//!   (`src/`・`tests/`・`data/`・`Cargo.toml` など) である。合わなければ、どのファイルが変わったかを言って落ちる。
+//!   `#![forbid(unsafe_code)]` と `build.rs` があることを確かめる。ハッシュの対象は `crates/kumiko-provenance/src/hash.rs` の先頭、
+//!   記録が保証する範囲は `kumiko_provenance::Standing` の doc にある。合わなければ、どのファイルが変わったかを言って落ちる。
 
 mod mutation;
 
@@ -60,7 +60,7 @@ enum Finding {
 fn how_to_record(package: &str) -> String {
     format!(
         "記録の書き方: 評価器のクレートの網羅のテストを Release で走らせ (乱歩の結果が書き出される)、\
-         変異の道具の出力 (target/mutate/{package}/report.md) があれば、それを今のソースで走らせ直してから、\
+         変異の道具の出力 (target/mutate/{package}/report.md) を使うなら、道具を今のソースで走らせ直してから、\
          cargo xtask provenance record -p {package} を走らせてください。ソースを直したら、同じ手順で書き直します"
     )
 }
