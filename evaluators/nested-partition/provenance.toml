@@ -1,0 +1,23 @@
+# 来歴の記録。`cargo xtask provenance record -p <パッケージ>` が書く。手で直さない。
+# ソースのハッシュが今のソースと合わないと、`cargo xtask provenance check` が落ちる。
+# 記録が無い項目は書かない (探索のログには「不明」と出る)。
+
+evaluator = "nested-partition"
+unsafe_forbidden = true
+
+[source]
+hash = "14c1619808f343f0"
+
+[source.files]
+"src/evaluator.rs" = "158309f0530a88ec"
+"src/hand.rs" = "9d210b61517a6ef7"
+"src/instance.rs" = "9858883282951e21"
+"src/lib.rs" = "d31d57a151ae5257"
+"src/model.rs" = "a4b9386cd3616bc0"
+"src/moves.rs" = "8d490984f3408bef"
+
+[walk]
+trials = 72000
+cells = 107
+exclusions = 3
+minimum = 10
