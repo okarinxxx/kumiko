@@ -151,7 +151,112 @@ fn two_orders(instance: &mut Instance) {
     orders_cycle(instance, 2);
 }
 
-const VARIANTS: [Variant; 12] = [
+/// 散らす値の選び方。乱数は使わず、番号と塩から決まる。
+fn pick(index: usize, salt: usize, kinds: usize) -> usize {
+    (index * 7 + salt * 13 + index * index % 5) % kinds
+}
+
+/// 10 の倍数へ丸める。
+fn tens(value: f64) -> f64 {
+    (value / 10.0).round() * 10.0
+}
+
+/// 注文ごとの表の値を散らす。どの注文も同じ値だと、注文の集合の上の最大・最小・同値のときの選び方が、結果に出ない。
+fn scattered_orders(instance: &mut Instance) {
+    const LENGTH_UP_SCALE: [f64; 5] = [0.4, 0.5, 0.6, 0.7, 1.0];
+    for order in 0..instance.orders {
+        instance.width_lo[order] = 600 + 20 * pick(order, 1, 3) as i64;
+        instance.hot_width_lo[order] = 600 + 20 * pick(order, 2, 3) as i64;
+        let scale = LENGTH_UP_SCALE[pick(order, 3, LENGTH_UP_SCALE.len())];
+        instance.length_up[order] = tens(instance.length_up[order] * scale);
+        instance.enter_side_up[order] = pick(order, 4, 3) == 0;
+        instance.weight_up[order] = 80.0 + 8.0 * pick(order, 7, 6) as f64;
+    }
+    // 偶数番の注文と次の注文を、重力と厚みの許容を同じ値にする (同値の選び方が結果に出る)。
+    for order in (0..instance.orders.saturating_sub(1)).step_by(2) {
+        instance.gravity[order + 1] = instance.gravity[order];
+        instance.thick_tol[order + 1] = instance.thick_tol[order];
+    }
+    // 厚み (500 - 2 × 面削り) が、炉の行の境 (400・500) に乗る注文を作る。
+    instance.face_cut[1] = 0;
+    instance.face_cut[2] = 50;
+}
+
+/// 熱間の幅を、表の境の値に乗せる。境の値でしか違わない比べ (`>` と `>=`) が、結果に出る。
+/// 製品が 1 つの VP (初期解) の幅は変えない。
+fn grid_widths(instance: &mut Instance) {
+    const EDGE: [i64; 5] = [600, 1200, 1300, 2000, 1700];
+    let orders = instance.orders;
+    for (at, width) in instance.vo_hot_width.iter_mut().enumerate() {
+        let vo = at / orders;
+        let single = instance.vo_joutori[vo] == 1 && at % orders == instance.vo_order[vo];
+        if width.is_some() && !single {
+            *width = Some(EDGE[pick(at, 5, EDGE.len())]);
+        }
+    }
+    for order in 0..orders {
+        instance.width_lo[order] = 600 + 20 * pick(order, 1, 3) as i64;
+        instance.hot_width_lo[order] = 600 + 20 * pick(order, 2, 3) as i64;
+    }
+    instance.width_up.fill(2000);
+    instance.hot_width_up.fill(2000);
+}
+
+/// 長さの表を 10 の倍数にする。長さが 10 の倍数どうしで割り切れる・ちょうど等しくなる状態が出る。
+fn integer_lengths(instance: &mut Instance) {
+    for column in [
+        &mut instance.aim_length,
+        &mut instance.spare_length,
+        &mut instance.heat_shrink,
+        &mut instance.usp_length_min,
+        &mut instance.length_lo,
+        &mut instance.length_up,
+        &mut instance.defray_length_max,
+    ] {
+        column.iter_mut().for_each(|value| *value = tens(*value));
+    }
+    for value in instance.defray_sp_length_min.iter_mut().flatten() {
+        *value = tens(*value);
+    }
+    for value in &mut instance.furnace_length_up {
+        *value = *value / 50 * 50;
+    }
+}
+
+/// 製品を全て注文 0 にし、SP の注文の幅の上限と炉の重さの上限を詰める。スラブも SP も注文 0 だけを持つので、
+/// 注文の集合が {0} のときの判定 (注文の集合が空かどうかの条件) の取り違えが、結果に出る。
+fn one_order_sp_width(instance: &mut Instance) {
+    orders_cycle(instance, 1);
+    instance.width_up.fill(1000);
+    instance.furnace_weight_up.fill(450.0);
+}
+
+/// 製品を全て注文 0 にし、スラブの熱間の幅の上限を詰める (SP の上限は詰めない)。`one_order_sp_width` の相方。
+fn one_order_slab_width(instance: &mut Instance) {
+    orders_cycle(instance, 1);
+    instance.hot_width_up.fill(1000);
+}
+
+/// 炉の行ごとに、長さの上限と重さの上限を散らす。行の取り違えが、結果に出る。
+fn scattered_furnace(instance: &mut Instance) {
+    for (row, length) in instance.furnace_length_up.iter_mut().enumerate() {
+        *length = 3500 + 50 * pick(row, 8, 30) as i64;
+    }
+    for (row, weight) in instance.furnace_weight_up.iter_mut().enumerate() {
+        *weight = 400.0 + 20.0 * pick(row, 9, 20) as f64;
+    }
+}
+
+/// 製品の狙いの長さを短くする。SP が複数の VP を持っても、SP の長さの下限に届かず、充填の VP の複製が入る状態が出る
+/// (長いままだと、VP が 2 つで長さの上限に届き、複製が 0 のままになる)。
+fn short_vps(instance: &mut Instance) {
+    const SCALE: [f64; 4] = [0.15, 0.2, 0.25, 0.3];
+    for (order, length) in instance.aim_length.iter_mut().enumerate() {
+        *length = tens(*length * SCALE[pick(order, 6, SCALE.len())]);
+    }
+}
+
+const VARIANTS: [Variant; 19] = [
     Variant {
         name: "defray_rows_cut",
         base: "small_100_10",
@@ -221,6 +326,55 @@ const VARIANTS: [Variant; 12] = [
         change: "同じスラブに載せられない注文の対 `cant_slab` を足す (SP・USP の対に無い対だけ。`(first * 7 + second * 3) % 4 == 0` の対)",
         target: "制約 `slab_no_conflict`",
         edit: slab_conflicts,
+    },
+    Variant {
+        name: "scattered_orders",
+        base: "small_100_10",
+        change: "注文ごとの表を散らす。幅の下限 `width_lo`・`hot_width_lo` を 600・620・640 に、`length_up` を 0.4〜1.0 倍に、`enter_side_up` を 3 注文に 1 つ立て、`weight_up` を 80〜120 にし、偶数番と次の注文の重力と厚みの許容を同じにし、面削り `face_cut` を注文 1 は 0、注文 2 は 50 にする",
+        target: "注文の集合の上の最大・最小・同値の選び方、炉の行の厚みの境",
+        edit: scattered_orders,
+    },
+    Variant {
+        name: "grid_widths",
+        base: "small_100_10",
+        change: "熱間の幅の表 `vo_hot_width` のうち、製品が 1 つの VP (取り数 1 で、注文と同じ幅) の行以外を、600・1,200・1,300・1,700・2,000 のどれかにし、幅の下限 `width_lo`・`hot_width_lo` を 600・620・640 に、`width_up`・`hot_width_up` を全ての注文で 2,000 にする",
+        target: "幅の行の境 (`>` と `>=`)、注文の幅の範囲の境",
+        edit: grid_widths,
+    },
+    Variant {
+        name: "integer_lengths",
+        base: "small_100_10",
+        change: "長さの表 (`aim_length`・`spare_length`・`heat_shrink`・`usp_length_min`・`length_lo`・`length_up`・`defray_length_max`・`defray_sp_length_min`) を 10 の倍数にし、`furnace_length_up` を 50 の倍数にする",
+        target: "長さの丸め・上限との等しさ",
+        edit: integer_lengths,
+    },
+    Variant {
+        name: "one_order_sp_width",
+        base: "small_100_10",
+        change: "製品を全て注文 0 にし、`width_up` を全ての注文で 1,000 に、`furnace_weight_up` を全ての行で 450 にする",
+        target: "注文の集合が {0} のときの SP の幅の判定・スラブの重さの判定",
+        edit: one_order_sp_width,
+    },
+    Variant {
+        name: "one_order_slab_width",
+        base: "small_100_10",
+        change: "製品を全て注文 0 にし、`hot_width_up` を全ての注文で 1,000 にする",
+        target: "注文の集合が {0} のときのスラブの幅の判定",
+        edit: one_order_slab_width,
+    },
+    Variant {
+        name: "short_vps",
+        base: "small_100_10",
+        change: "製品の狙いの長さ `aim_length` を 0.15〜0.3 倍 (10 の倍数) にする",
+        target: "VP が複数ある SP の、充填の VP の複製と選び方",
+        edit: short_vps,
+    },
+    Variant {
+        name: "scattered_furnace",
+        base: "small_100_10",
+        change: "炉の行ごとに、長さの上限 `furnace_length_up` を 3,500〜4,950 に、重さの上限 `furnace_weight_up` を 400〜780 に散らす",
+        target: "炉の行の探索 (厚みと幅の条件) の取り違え",
+        edit: scattered_furnace,
     },
     Variant {
         name: "one_order",

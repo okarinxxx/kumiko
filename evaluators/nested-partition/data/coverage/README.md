@@ -33,6 +33,13 @@
 | `furnace_weight_cap.txt` | small_100_10 | 炉の重さの上限 `furnace_weight_up` を、全ての行で 450 にする | 制約 `slab_weight_within_furnace` |
 | `hot_width_cap.txt` | small_100_10 | 注文の熱間の幅の上限 `hot_width_up` を、全ての注文で 1,400 にする | 制約 `slab_width_in_order_range` |
 | `slab_conflicts.txt` | small_100_10 | 同じスラブに載せられない注文の対 `cant_slab` を足す (SP・USP の対に無い対だけ。`(first * 7 + second * 3) % 4 == 0` の対) | 制約 `slab_no_conflict` |
+| `scattered_orders.txt` | small_100_10 | 注文ごとの表を散らす。幅の下限 `width_lo`・`hot_width_lo` を 600・620・640 に、`length_up` を 0.4〜1.0 倍に、`enter_side_up` を 3 注文に 1 つ立て、`weight_up` を 80〜120 にし、偶数番と次の注文の重力と厚みの許容を同じにし、面削り `face_cut` を注文 1 は 0、注文 2 は 50 にする | 注文の集合の上の最大・最小・同値の選び方、炉の行の厚みの境 |
+| `grid_widths.txt` | small_100_10 | 熱間の幅の表 `vo_hot_width` のうち、製品が 1 つの VP (取り数 1 で、注文と同じ幅) の行以外を、600・1,200・1,300・1,700・2,000 のどれかにし、幅の下限 `width_lo`・`hot_width_lo` を 600・620・640 に、`width_up`・`hot_width_up` を全ての注文で 2,000 にする | 幅の行の境 (`>` と `>=`)、注文の幅の範囲の境 |
+| `integer_lengths.txt` | small_100_10 | 長さの表 (`aim_length`・`spare_length`・`heat_shrink`・`usp_length_min`・`length_lo`・`length_up`・`defray_length_max`・`defray_sp_length_min`) を 10 の倍数にし、`furnace_length_up` を 50 の倍数にする | 長さの丸め・上限との等しさ |
+| `one_order_sp_width.txt` | small_100_10 | 製品を全て注文 0 にし、`width_up` を全ての注文で 1,000 に、`furnace_weight_up` を全ての行で 450 にする | 注文の集合が {0} のときの SP の幅の判定・スラブの重さの判定 |
+| `one_order_slab_width.txt` | small_100_10 | 製品を全て注文 0 にし、`hot_width_up` を全ての注文で 1,000 にする | 注文の集合が {0} のときのスラブの幅の判定 |
+| `short_vps.txt` | small_100_10 | 製品の狙いの長さ `aim_length` を 0.15〜0.3 倍 (10 の倍数) にする | VP が複数ある SP の、充填の VP の複製と選び方 |
+| `scattered_furnace.txt` | small_100_10 | 炉の行ごとに、長さの上限 `furnace_length_up` を 3,500〜4,950 に、重さの上限 `furnace_weight_up` を 400〜780 に散らす | 炉の行の探索 (厚みと幅の条件) の取り違え |
 | `one_order.txt` | large_100_10 | 製品を全て注文 0 にする。VP は 1 つの注文の製品だけを持つので、VP を解消する手・分ける手が通る状態が増える。VP の入れ替えは、同じ注文の製品を入れ替えない手なので、このデータでは引かれない | 手 `vp_dissolve`・`vp_split` |
 | `two_orders.txt` | large_100_10 | 製品を注文 0 と 1 に交互に割り当てる。VP の入れ替えを引ける最小の注文の数で、VP の手が通る状態を足す | 手 `vp_swap`・`vp_dissolve` |
 

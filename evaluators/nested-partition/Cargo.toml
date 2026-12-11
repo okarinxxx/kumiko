@@ -10,3 +10,10 @@ kind = "evaluator"
 
 [dependencies]
 kumiko = { path = "../../crates/kumiko" }
+
+# 変異の道具 (`cargo xtask mutate -p nested-partition`) の宣言。変異を向けるのは評価器のソースだけで、
+# 仕様 (`model.rs`) と読み込み (`instance.rs`) は向けない。
+[package.metadata.kumiko.mutation]
+files = ["src/hand.rs", "src/moves.rs", "src/evaluator.rs"]
+test = "mutation_checks"
+classification = "mutation/classification.toml"

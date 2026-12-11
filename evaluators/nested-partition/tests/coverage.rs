@@ -35,7 +35,9 @@ const fn trials(release: u64) -> u64 {
 /// - 引く確率の低い手 (VP を解消する手) が通る状態を集めるデータ (`one_order`・`two_orders`)。
 /// - 狙った制約だけが破れた状態 (表の「単独の違反」) が少ないデータ (`defray_rows_cut`・`order_width_cap`・
 ///   `furnace_rows_cut`・`hot_width_cap`)。3,000 試行では、最小の回数 10 を僅かに越えるか、越えない。
-const COVERAGE_DATA: [(&str, u64); 12] = [
+/// - 表の値を散らす・境の値に乗せる 7 つ (`scattered_orders` から `scattered_furnace`)。網羅の穴ではなく、評価器の誤り (変異) を
+///   照合が捕まえられる状態を足す (`cargo xtask mutate`)。作り方と狙いは `data/coverage/README.md`。
+const COVERAGE_DATA: [(&str, u64); 19] = [
     ("defray_rows_cut", 9_000),
     ("defray_weight_cap", 3_000),
     ("order_width_cap", 9_000),
@@ -48,6 +50,13 @@ const COVERAGE_DATA: [(&str, u64); 12] = [
     ("slab_conflicts", 3_000),
     ("one_order", 12_000),
     ("two_orders", 6_000),
+    ("scattered_orders", 6_000),
+    ("grid_widths", 6_000),
+    ("integer_lengths", 6_000),
+    ("one_order_sp_width", 6_000),
+    ("one_order_slab_width", 6_000),
+    ("scattered_furnace", 6_000),
+    ("short_vps", 6_000),
 ];
 
 /// 生成器のままの構成。
