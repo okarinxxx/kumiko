@@ -1,8 +1,13 @@
-//! 網羅のデータのうち、初期解を表の境の値にちょうど乗せるものの作り方の部品。
+//! 網羅のデータのうち、評価器の誤り (変異) を落とすために、初期解や製品の並びを作るものの作り方の部品。落ち方で 2 つに分かれる。
 //!
-//! 乱歩が境の値の状態に偶然届くのを待たず、初期解そのものを境に置く。評価器の比べが `>` から `>=` に変わる誤りは、
-//! 初期解の構築で実行不能になるか、別の行を選んで実行不能になるので、初期解を評価した時点で照合が落ちる。
-//! 上限の値は、仕様 (`kumiko::spec::evaluate`) が初期解に対して「その制約が破れない最小の値」を二分探索で求めて置く。
+//! - 初期解で落ちるデータ (`boundary_rows`・`tight_caps`・`edge_lengths`・`edge_ties`・`edge_micro`)。乱歩が境の値の状態に偶然届くのを待たず、
+//!   初期解そのものを境に置く。評価器の比べが `>` から `>=` に変わる誤りは、初期解の構築で実行不能になるか、別の行を選んで実行不能になるので、
+//!   初期解を評価した時点で照合が落ちる。
+//! - 乱歩が動いて落とすデータ (`unsorted_start`・`one_order_tight_weight`・`no_count_row`・`mixed_width_lo_sp`・`mixed_width_lo_slab`)。
+//!   初期解は誤りの出る状態に置かず、乱歩が手で誤りの出る状態へ動く。
+//!
+//! 上限の値を、仕様 (`kumiko::spec::evaluate`) が初期解に対して「その制約が破れない最小の値」を二分探索で求めて置くのは、
+//! `tight_caps` と `one_order_tight_weight` だけである。
 
 use kumiko::spec::{Assignment, Key, evaluate};
 use nested_partition::instance::Instance;
@@ -56,7 +61,7 @@ fn breaks(instance: &Instance, constraint: &str) -> bool {
 }
 
 /// 上限の値を、初期解で `constraint` が破れない最小の実数にする。上限が 0 でも破れないとき (その上限を使う要素が
-/// 初期解に無いとき) は、元の値に戻して `false` を返す。上限が大きいほど破れにくい (単調) ことに頼る。
+/// 初期解に無いとき) は、`set` で元の値を置き直して `false` を返す。上限が大きいほど破れにくい (単調) ことに頼る。
 pub fn tighten_real(
     instance: &mut Instance,
     constraint: &str,
@@ -87,7 +92,8 @@ pub fn tighten_real(
     true
 }
 
-/// [`tighten_real`] の整数版。
+/// [`tighten_real`] の整数版。`tight_caps` の USP の長さの行では、`set` が `usplen_normal` と `usplen_single` の両方に書く。
+/// 詰められない行も、2 つを `original` (呼ぶ側が大きい方にした値) にそろえる。
 pub fn tighten_int(
     instance: &mut Instance,
     constraint: &str,
@@ -281,7 +287,7 @@ fn set_width(instance: &mut Instance, order: usize, joutori: usize, width: i64) 
 
 /// 全ての注文を、長さが整数になる同じ値にそろえ、上限の表を大きくする。注文どうしの対応は、同じ注文どうしだけにする。
 ///
-/// そろえる値: 狙いの長さ 1,000、余り 100、熱収縮 20、刃 10、熱間の幅 1,050 (取り数 1・2・3 の全て)、面削り 0。
+/// そろえる値: 狙いの長さ 1,000、余り 100、熱収縮 20、刃 10 (刃は元の表のまま)、熱間の幅 1,050 (取り数 1・2・3 の全て)、面削り 0。
 /// SP の長さは 1,100 (複製 0)、USP の基本の長さは 1,220、USP 1 つの長さの増分は 1,120 になる。
 fn normalize(instance: &mut Instance) {
     let orders = instance.orders;

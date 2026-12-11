@@ -151,7 +151,7 @@ fn every_classified_mutant_is_still_a_mutant_of_the_measured_files() {
         .collect();
     assert!(
         stale.is_empty(),
-        "今の変異に無い分類 {} 件 (hand.rs・moves.rs・evaluator.rs を変えたら、分類の鍵を直す):\n{}",
+        "今の変異に無い分類 {} 件 (`files` に宣言したファイルを変えたら、分類の鍵を直す):\n{}",
         stale.len(),
         stale.join("\n")
     );
@@ -169,6 +169,23 @@ fn no_mutant_is_classified_twice() {
     }
 }
 
+/// class ごとに、理由が始まってよい語 (`classification.toml` の先頭の注釈と同じ)。
+fn allowed_openings(class: &str) -> &'static [&'static str] {
+    match class {
+        "equivalent" => &["同値:"],
+        "diverges" => &["終わらない:"],
+        "unreachable" => &["届かない:"],
+        "missed" => &[
+            "手の引き方だけが変わる:",
+            "速さだけが変わる:",
+            "時間切れ:",
+            "届く入力を作れなかった:",
+            "同じ答えと見ている:",
+        ],
+        other => panic!("class が {other} です"),
+    }
+}
+
 #[test]
 fn every_classification_has_a_known_class_and_a_reason_that_says_why() {
     for e in entries() {
@@ -182,6 +199,20 @@ fn every_classification_has_a_known_class_and_a_reason_that_says_why() {
             e.reason.chars().count() >= 20,
             "{:?} の理由が短すぎます: {}",
             e.key,
+            e.reason
+        );
+    }
+}
+
+#[test]
+fn every_reason_opens_with_the_word_of_its_class() {
+    for e in entries() {
+        let openings = allowed_openings(&e.class);
+        assert!(
+            openings.iter().any(|word| e.reason.starts_with(word)),
+            "{:?} の class は {} で、理由は {openings:?} のどれかで始まる決まりです: {}",
+            e.key,
+            e.class,
             e.reason
         );
     }

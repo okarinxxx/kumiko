@@ -1,6 +1,6 @@
 # 変異検査 (cargo xtask mutate -p nested-partition) の、生き残りと時間切れの分類。
-# 鍵は、ファイル・囲む関数・演算子・囲む文・何個目。class: equivalent (同値) / diverges (終わらない時間切れ) / unreachable (届かない) / missed (見逃し)。
-# reason の先頭の語で、理由の型を分ける。
+# 鍵は、ファイル・囲む関数・演算子・囲む文・何個目。class: equivalent (同値) / diverges (終わらない時間切れ) / unreachable (届かない) / missed (見逃し)。 終わると言い切れない時間切れは missed (理由は「時間切れ:」で始める)。
+# reason の先頭の語で、理由の型を分ける。class ごとに許す先頭の語は、xtask/tests/mutate_subject.rs が決める (equivalent は「同値:」、diverges は「終わらない:」、unreachable は「届かない:」、missed は「手の引き方だけが変わる:」「速さだけが変わる:」「時間切れ:」「届く入力を作れなかった:」「同じ答えと見ている:」)。
 
 [[survivor]]
 file = "src/hand.rs"
@@ -45,7 +45,7 @@ operator = "文の削除"
 original = "self.0 &= self.0 - 1;"
 nth = 1
 class = "diverges"
-reason = "文 `self.0 &= self.0 - 1` を消すと、マスクの立っているビットが消えず、`for o in Bits(mask)` が同じ最下位ビットを返し続ける。マスクが 0 でない限り (注文の集合は 0 でない)、終わらない。"
+reason = "終わらない: 文 `self.0 &= self.0 - 1` を消すと、マスクの立っているビットが消えず、`for o in Bits(mask)` が同じ最下位ビットを返し続ける。マスクが 0 でない限り (注文の集合は 0 でない)、終わらない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -54,7 +54,7 @@ operator = "-→+"
 original = "self.0 &= self.0 - 1;"
 nth = 1
 class = "diverges"
-reason = "`self.0 &= self.0 + 1` は、最下位ビットが 0 のマスク (注文 0 を含まない集合。例: 注文 1 だけ) を変えない。`m & (m + 1) == m` なので、同じビットを返し続けて終わらない。"
+reason = "終わらない: `self.0 &= self.0 + 1` は、最下位ビットが 0 のマスク (注文 0 を含まない集合。例: 注文 1 だけ) を変えない。`m & (m + 1) == m` なので、同じビットを返し続けて終わらない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -63,7 +63,7 @@ operator = "1→0"
 original = "self.0 &= self.0 - 1;"
 nth = 1
 class = "diverges"
-reason = "`self.0 &= self.0 - 0` は `self.0 &= self.0` で、マスクを変えない。0 でないマスクは同じビットを返し続けて終わらない。"
+reason = "終わらない: `self.0 &= self.0 - 0` は `self.0 &= self.0` で、マスクを変えない。0 でないマスクは同じビットを返し続けて終わらない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -81,7 +81,7 @@ operator = "0→1"
 original = "for j in 0..orders {…}"
 nth = 1
 class = "missed"
-reason = "データの穴: 注文 0 との対 (`m[o * orders + 0] > 0`、o ≠ 0) だけが違う。`cant_*` の表が左右対称なデータだけで、行 0 の側の対が同じ衝突を拾う。非対称の表のデータが無い。二巡目の調べ: 仕様は `cant_*` の上三角だけを読み、`Hand::new` は両方を読む。評価器が仕様と合うデータでは下三角が空なので、この変異は元と同じ答えになる。下三角だけの表は元の評価器も仕様と食い違うので、`Instance::unsupported_shape` が構築で止める (そのデータは作れない)。"
+reason = "同じ答えと見ている: 仕様は `cant_*` の上三角だけを読み、`Hand::new` は両方を読む。下三角だけにある対は `Instance::unsupported_shape` が構築で止めるので、受け付ける表では下三角が空で、この変異は元と同じ答えになると見ている。同値とは分類していない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -225,7 +225,7 @@ operator = "false→true"
 original = "return false;"
 nth = 11
 class = "missed"
-reason = "データの穴: 熱間の幅の表に無い (幅 0 の) 生きたスラブが、炉の行を持つ入力が無い。幅 0 の炉の行を足したデータなら、`return true` と `return false` の違いが出る。二巡目の調べ: 届くのは、生きた VP を持つスラブの熱間の幅が全て `None` のとき。元の評価器はここで実行不能と答えるので、初期解には置けない。歩きで届く表は、注文 0 の幅の対応を `None` にして別の注文と同じスラブに置く 1 通りだけ試し、初期解が他の制約で実行不能になって作れなかった。"
+reason = "届く入力を作れなかった: 届くのは、生きた VP を持つスラブの熱間の幅が全て `None` のとき。元の評価器はここで実行不能と答えるので、初期解には置けず、乱歩で届く表は、注文 0 の幅の対応を `None` にして別の注文と同じスラブに置く 1 通りだけ試した。初期解が他の制約で実行不能になり、作れなかった。届かないとは示していない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -251,8 +251,8 @@ function = "eval_slab"
 operator = "0.0→1.0"
 original = "sl.length_min = max2(max_length_lo, Some(dmin.unwrap_or(0.0)));"
 nth = 1
-class = "missed"
-reason = "データの穴: `dmin` が `None` で、`max_length_lo` が 1 未満のとき (`length_lo < 1`) だけ違う。`length_lo` が 1 未満の表が無い。二巡目の調べ: `length_lo` が 0 より大きく 1 未満でも、0.0 と 1.0 の差は `ceil(lm / 10)` で消える。差が出るのは `length_lo` が 0 のときの隙間だけで、答えに届くのは SP の基本の長さが 1e-6 以下 (SP の長さが 0) のときだけ。SP の長さ 0 は、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
+class = "unreachable"
+reason = "届かない: 差が出るのは `length_lo` が 0 のときの隙間だけで (`length_lo` が 0 より大きく 1 未満でも、0.0 と 1.0 の差は `ceil(lm / 10)` で消える)、答えに届くのは SP の基本の長さが 1e-6 以下 (SP の長さが 0) のときだけ。SP の長さ 0 は、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -314,8 +314,8 @@ function = "eval_slab"
 operator = ">→>="
 original = "if let Some(g) = gap && g > SUM_SLACK {…}"
 nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。二巡目の調べ: 答えが変わるのは `gap` が f64 の 1e-6 ちょうどで、充填の SP の長さ (`per`) が決まるとき。そのとき `base` は長さ 10 以上の SP を含み 8 以上で、`lm` も 8 以上なので、`lm - base` は 2^-49 の倍数になる。1e-6 は 2^-49 の倍数でないので、ちょうどにならない。"
+class = "unreachable"
+reason = "届かない: 答えが変わるのは `gap` が f64 の 1e-6 ちょうどで、充填の SP の長さ (`per`) が決まるときだけ。そのとき `base` は長さ 10 以上の SP を含み 8 以上で、`lm` も 8 以上なので、`lm - base` は 2^-49 の倍数になる。1e-6 は 2^-49 の倍数でないので、ちょうどにならない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -378,7 +378,7 @@ operator = ">=→>"
 original = "if gap >= -SUM_SLACK {…}"
 nth = 1
 class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。二巡目の調べ: スラブの隙間が -1e-6 ちょうどになる表 (厚み・幅から決まる体積と、USP の体積の浮動小数の一致) は作れなかった。SP の隙間 (#347) と違い、体積の積と差が丸めを挟むので、作り方を見つけていない。"
+reason = "届く入力を作れなかった: スラブの隙間が -1e-6 ちょうどになる表 (厚み・幅から決まる体積と、USP の体積の浮動小数の一致) を作れなかった。体積の積と差が丸めを挟むので、作り方を見つけていない。届かないとは示していない。`eval_slab` の SP の隙間 (`>=→>`、`g >= -SUM_SLACK`) は、長さだけで決まるので、`edge_micro` で置けた。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -431,8 +431,8 @@ function = "eval_slab"
 operator = "1.0→0.0"
 original = "usp_penalty += cmax(lm - len, 0.0) / cmax(lm, 1.0);"
 nth = 1
-class = "missed"
-reason = "データの穴: `length_min` が 1 未満 (`cmax(lm, 1.0)` と `cmax(lm, 0.0)` が違う) の入力が無い。二巡目の調べ: `lm < 1` かつ `lm - len > 0` には SP の長さ `len` が 1 未満が要る。SP の長さは 10 の倍数に丸めるので 1 未満は 0 だけで、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
+class = "unreachable"
+reason = "届かない: `lm < 1` かつ `lm - len > 0` には、SP の長さ `len` が 1 未満が要る。SP の長さは 10 の倍数に丸めるので 1 未満は 0 だけで、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -440,8 +440,8 @@ function = "eval_slab"
 operator = "1.0→0.0"
 original = "usp_penalty += cmax(lm - hot, 0.0) / cmax(lm, 1.0);"
 nth = 1
-class = "missed"
-reason = "データの穴: `length_min` が 1 未満 (`cmax(lm, 1.0)` と `cmax(lm, 0.0)` が違う) の入力が無い。二巡目の調べ: `lm < 1` かつ `lm - hot > 0` には USP の長さ `hot` が 1 未満が要る。`ul.length_min` が決まる USP は、長さが 10 以上の SP を持つ (長さ 0 の SP は仕様が評価できない) ので、`hot` は 10 以上。"
+class = "unreachable"
+reason = "届かない: `lm < 1` かつ `lm - hot > 0` には、USP の長さ `hot` が 1 未満が要る。`ul.length_min` が決まる USP は、長さが 10 以上の SP を持つ (長さ 0 の SP は仕様が評価できない) ので、`hot` は 10 以上。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -495,7 +495,7 @@ operator = "||→&&"
 original = "l == 0 || self.live_count[(l - 1) & 3][e as usize] > 0"
 nth = 1
 class = "missed"
-reason = "時間切れ。`live` が 0 段以外で常に偽になり、引ける手がほとんど無くなる。`draw` の `loop` が終わらなくなると言い切れない (0 段の `live` は別の段の表を読むので値が不定)。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`live` が 0 段以外で常に偽になり、引ける手がほとんど無くなる。`draw` の `loop` が終わらなくなると言い切れない (0 段の `live` は別の段の表を読むので値が不定)。単独で上限 570 秒でも終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -504,7 +504,7 @@ operator = "if c→if true"
 original = "if l < 3 && (before == 0) != (now == 0) {…}"
 nth = 1
 class = "diverges"
-reason = "`adjust_live` の再帰の条件 `l < 3 && 反転` を `true` にすると、段 `l` が 4, 5, ... と増えながら、毎回 `parent[(l + 1) & 3][b]` を引いて自分を呼び続ける。抜ける条件が無く、抜けられるのは添字外れの panic (検出される) だけ。panic しない入力では終わらない。"
+reason = "終わらない: `adjust_live` の再帰の条件 `l < 3 && 反転` を `true` にすると、段 `l` が 4, 5, ... と増えながら、毎回 `parent[(l + 1) & 3][b]` を引いて自分を呼び続ける。抜ける条件が無く、抜けられるのは添字外れの panic (検出される) だけ。panic しない入力では終わらない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -513,7 +513,7 @@ operator = "&&→||"
 original = "if l < 3 && (before == 0) != (now == 0) {…}"
 nth = 1
 class = "missed"
-reason = "時間切れ。`adjust_live` の再帰の条件が `l < 3 || 反転` になり、3 段以上でも反転するたびに続く。終わらないと言い切れない。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`adjust_live` の再帰の条件が `l < 3 || 反転` になり、3 段以上でも反転するたびに続く。終わらないと言い切れない。単独で上限 570 秒でも終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -522,7 +522,7 @@ operator = "<→>="
 original = "if l < 3 && (before == 0) != (now == 0) {…}"
 nth = 1
 class = "missed"
-reason = "時間切れ。`adjust_live` が 3 段以上でしか再帰せず、0〜2 段の生きた要素の数が更新されない。引ける手が尽きて `draw` が終わらなくなるかもしれないが、言い切れない。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`adjust_live` が 3 段以上でしか再帰せず、0〜2 段の生きた要素の数が更新されない。引ける手が尽きて `draw` が終わらなくなるかもしれないが、言い切れない。単独で上限 570 秒でも終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -540,7 +540,7 @@ operator = "1→0"
 original = "self.adjust_live(l + 1, p, if now > 0 {…} else {…});"
 nth = 1
 class = "missed"
-reason = "時間切れ。`adjust_live` が同じ段へ再帰する (`l + 0`)。反転が続く限り終わらないが、終わらないと言い切れない。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`adjust_live` が同じ段へ再帰する (`l + 0`)。反転が続く限り終わらないが、終わらないと言い切れない。単独で上限 570 秒でも終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -621,7 +621,7 @@ operator = "if c→if false"
 original = "if b != a {…}"
 nth = 1
 class = "diverges"
-reason = "`pick_nonempty_except` の抜ける条件 `b != a` を `false` にすると、`loop` を return で抜けられない。呼ばれた時点で終わらない。"
+reason = "終わらない: `pick_nonempty_except` の抜ける条件 `b != a` を `false` にすると、`loop` を return で抜けられない。呼ばれた時点で終わらない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -630,7 +630,7 @@ operator = "if c→if false"
 original = "if !self.m.nonempty[l & 3].has(b) {…}"
 nth = 1
 class = "diverges"
-reason = "`pick_empty` の抜ける条件 `!has(b)` を `false` にすると、`loop` を return で抜けられない。分割か、空でないブロックが 1 つの併合で呼ばれた時点で終わらない。"
+reason = "終わらない: `pick_empty` の抜ける条件 `!has(b)` を `false` にすると、`loop` を return で抜けられない。分割か、空でないブロックが 1 つの併合で呼ばれた時点で終わらない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -711,7 +711,7 @@ operator = "if c→if false"
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "挿入の、空でないブロックが 2 つ未満のときの早期の `return false` を外すと、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、`b != a` を満たす `b` が無く、その `loop` を抜けられない。"
+reason = "終わらない: 挿入の、空でないブロックが 2 つ未満のときの早期の `return false` を外すと、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、`b != a` を満たす `b` が無く、その `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -729,7 +729,7 @@ operator = "<→>="
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "条件を `len >= 2` にすると、空でないブロックが 1 つの段では早期の return を通らず、`pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+reason = "終わらない: 条件を `len >= 2` にすると、空でないブロックが 1 つの段では早期の return を通らず、`pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -738,7 +738,7 @@ operator = "3→2"
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
+reason = "終わらない: 空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -747,7 +747,7 @@ operator = "2→1"
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "条件を `len < 1` にすると、空でないブロックが 1 つの段で早期の return を通らず、`pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+reason = "終わらない: 条件を `len < 1` にすると、空でないブロックが 1 つの段で早期の return を通らず、`pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -756,7 +756,7 @@ operator = "if c→if false"
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "入れ替えの、空でないブロックが 2 つ未満のときの早期の `return false` を外すと、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+reason = "終わらない: 入れ替えの、空でないブロックが 2 つ未満のときの早期の `return false` を外すと、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -774,7 +774,7 @@ operator = "<→>="
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "条件を `len >= 2` にすると、空でないブロックが 1 つの段では早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
+reason = "終わらない: 条件を `len >= 2` にすると、空でないブロックが 1 つの段では早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -783,7 +783,7 @@ operator = "3→2"
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと早期の return を通らず、`pick_nonempty_except` の `loop` を抜けられない。"
+reason = "終わらない: 空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと早期の return を通らず、`pick_nonempty_except` の `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -792,7 +792,7 @@ operator = "2→1"
 original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
 nth = 1
 class = "diverges"
-reason = "条件を `len < 1` にすると、空でないブロックが 1 つの段で早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
+reason = "終わらない: 条件を `len < 1` にすると、空でないブロックが 1 つの段で早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -828,7 +828,7 @@ operator = "if c→if true"
 original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
 nth = 1
 class = "diverges"
-reason = "併合の行き先を常に `pick_nonempty_except` にすると、空でないブロックが 1 つの段 (本来は `pick_empty`) で、候補が `a` だけの `loop` を抜けられない。"
+reason = "終わらない: 併合の行き先を常に `pick_nonempty_except` にすると、空でないブロックが 1 つの段 (本来は `pick_empty`) で、候補が `a` だけの `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -837,7 +837,7 @@ operator = "if c→if false"
 original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
 nth = 1
 class = "diverges"
-reason = "併合の行き先を常に `pick_empty` にすると、空のブロックが 1 つも無い段で `loop` を抜けられない。初期解は、VP 以外の段の全てのブロックが空でない (SP・USP・スラブ `i` が VP `i` を 1 つずつ持つ)。"
+reason = "終わらない: 併合の行き先を常に `pick_empty` にすると、空のブロックが 1 つも無い段で `loop` を抜けられない。初期解は、VP 以外の段の全てのブロックが空でない (SP・USP・スラブ `i` が VP `i` を 1 つずつ持つ)。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -855,7 +855,7 @@ operator = ">=→<"
 original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
 nth = 1
 class = "diverges"
-reason = "条件を `len < 2` に反転すると、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+reason = "終わらない: 条件を `len < 2` に反転すると、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -864,7 +864,7 @@ operator = "3→2"
 original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
 nth = 1
 class = "diverges"
-reason = "空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと `pick_nonempty_except` を呼び、候補が `a` だけの `loop` を抜けられない。"
+reason = "終わらない: 空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと `pick_nonempty_except` を呼び、候補が `a` だけの `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -873,7 +873,7 @@ operator = "2→1"
 original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
 nth = 1
 class = "diverges"
-reason = "条件を `len >= 1` にすると、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+reason = "終わらない: 条件を `len >= 1` にすると、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
 
 [[survivor]]
 file = "src/moves.rs"

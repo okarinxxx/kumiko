@@ -104,7 +104,7 @@ fn check_move(
         !transfers.is_empty(),
         "{context}: 手 {name} が、何も動かさない空の手です"
     );
-    // 移す前の元と先を、順に適用しながら読む (同じ要素を 2 度動かす手は無い)。
+    // 移す前の元と先を、順に適用しながら読む。
     let mut trial = Shadow {
         parent: shadow.parent.clone(),
         kids: shadow.kids.clone(),

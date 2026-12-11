@@ -32,17 +32,19 @@ const fn trials(release: u64) -> u64 {
     }
 }
 
-/// 網羅のデータと、Release の試行の数。3,000 より多いのは、次のデータである。
+/// 網羅のデータと、Release の試行の数。3,000 と違う数にするのは、次のデータである。
 ///
 /// - 引く確率の低い手 (VP を解消する手) が通る状態を集めるデータ (`one_order`・`two_orders`)。
 /// - 狙った制約だけが破れた状態 (表の「単独の違反」) が少ないデータ (`defray_rows_cut`・`order_width_cap`・
 ///   `furnace_rows_cut`・`hot_width_cap`)。3,000 試行では、最小の回数 10 を僅かに越えるか、越えない。
-/// - 表の値を散らす・境の値に乗せる 7 つ (`scattered_orders` から `scattered_furnace`)。網羅の穴ではなく、評価器の誤り (変異) を
+/// - 表の値を散らす・境の値に乗せる 7 つ (`scattered_orders` から `short_vps`)。網羅の穴ではなく、評価器の誤り (変異) を
 ///   照合が捕まえられる状態を足す (`cargo xtask mutate`)。作り方と狙いは `data/coverage/README.md`。
-/// - 初期解を表の境の値に置くデータ 6 つ (`boundary_rows` から `edge_micro`)。評価器の誤りは、初期解の最初の照合で落ちるので、
-///   試行の数は 200 にする (試行の数を増やしても、初期解より多くは捕まえない)。
-/// - 注文の集合・本数の行・製品の並びを変えるデータ 4 つ (`unsorted_start` から `mixed_width_lo_slab`)。乱歩が誤りの出る状態へ
-///   動く手が要るので、600 から 2,000 試行にする。
+/// - 初期解を表の境の値に置くデータ 5 つ (`boundary_rows`・`tight_caps`・`edge_lengths`・`edge_ties`・`edge_micro`)。
+///   評価器の誤りは初期解の最初の照合で落ちるので、試行の数は 200 にする。
+/// - 製品の並び・注文の集合・本数の行を変えるデータ 5 つ (`unsorted_start`・`one_order_tight_weight`・`no_count_row`・
+///   `mixed_width_lo_sp`・`mixed_width_lo_slab`)。乱歩が誤りの出る状態へ動く手が要るので、600 から 2,000 試行にする。
+///
+/// 表の並びは、データごとの種 (`SEED` + 添字) を決める。並びを変えると種が変わり、落ちる変異が変わりうるので、文の側を並びに合わせている。
 const COVERAGE_DATA: [(&str, u64); 29] = [
     ("defray_rows_cut", 9_000),
     ("defray_weight_cap", 3_000),
