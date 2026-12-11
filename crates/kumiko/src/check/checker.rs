@@ -177,10 +177,27 @@ impl<'a> Check<'a> {
         evaluator: &E,
         tolerance: Tolerance,
     ) -> Result<Self, Box<Finding>> {
+        Self::new_after(spec, evaluator, tolerance, 0)
+    }
+
+    /// 探索の途中の確定の状態を写して、照合を始める。報告の試行の番号は、`tried` 試行を終えた後から数える
+    /// (最初の `try_move` が `tried + 1` 試行目になる)。
+    ///
+    /// 全ての試行ではなく、抜き取った試行だけを照合にかける求解が使う。評価器は、確定の状態でなければならない。
+    ///
+    /// # Errors
+    ///
+    /// 写せない・仕様が評価できないときは、不明 ([`Finding`]) を返す (場所の試行の番号は `tried`)。
+    pub fn new_after<E: Evaluator>(
+        spec: &'a Spec,
+        evaluator: &E,
+        tolerance: Tolerance,
+        tried: u64,
+    ) -> Result<Self, Box<Finding>> {
         let committed = observe(spec, evaluator).map_err(|reason| {
             Box::new(Finding {
                 site: Site {
-                    trial: 0,
+                    trial: tried,
                     after: Call::Start,
                     move_name: None,
                     previous: None,
@@ -193,7 +210,7 @@ impl<'a> Check<'a> {
             tolerance,
             committed,
             state: State::Committed,
-            trial: 0,
+            trial: tried,
             matched: 0,
             settled: None,
             evaluations: 1,

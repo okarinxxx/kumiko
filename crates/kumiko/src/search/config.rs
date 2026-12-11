@@ -1,4 +1,5 @@
 use std::fmt;
+use std::num::NonZeroU64;
 
 use crate::solve::Tolerance;
 
@@ -27,6 +28,14 @@ pub struct Config {
     pub resync_commits: u64,
     /// 関門へ出す主張 (評価器の一からの値) を、仕様の値と一致と見る幅。
     pub claim_tolerance: Tolerance,
+    /// 抜き取りの周期。`Some(n)` なら、`debug_assertions` が無効なビルド (Release) の [`anneal`](super::anneal) が、
+    /// `n` 試行に 1 回 (`n` 試行目、`2n` 試行目、…)、その試行を照合 ([`Check`](crate::check::Check)) にかける。
+    /// 既定は `None` (Release は照合を呼ばない)。`debug_assertions` が有効なビルド (Debug) は、全ての試行を照合にかけるので、
+    /// この欄は効かない。
+    ///
+    /// 抜き取りは、試行と受理の列を変えない (乱数に触れない)。同じ種なら、欄が `None` でも `Some` でも、同じ解になる。
+    /// 抜き取った試行の費用は、仕様の全構築 2 回と、評価器の決定変数の写し 3 回ほどである。
+    pub sample_every: Option<NonZeroU64>,
 }
 
 impl Config {
@@ -42,6 +51,7 @@ impl Config {
             improvement_tolerance: 1e-9,
             resync_commits: 65_536,
             claim_tolerance: Tolerance::default(),
+            sample_every: None,
         }
     }
 
