@@ -6,7 +6,7 @@ evaluator = "nested-partition"
 unsafe_forbidden = true
 
 [source]
-hash = "0a5c05310ba6dd9b"
+hash = "096710e55a267b15"
 
 [source.files]
 "Cargo.toml" = "5293b0b03907de60"
@@ -47,18 +47,18 @@ hash = "0a5c05310ba6dd9b"
 "src/evaluator.rs" = "158309f0530a88ec"
 "src/hand.rs" = "9d210b61517a6ef7"
 "src/instance.rs" = "9858883282951e21"
-"src/lib.rs" = "9f176440f532ed32"
+"src/lib.rs" = "5682e6ecd0358d51"
 "src/model.rs" = "a4b9386cd3616bc0"
 "src/moves.rs" = "8d490984f3408bef"
 "tests/check.rs" = "e7a2d6643f5e9a52"
-"tests/coverage.rs" = "c5754f2c34be42eb"
+"tests/coverage.rs" = "d747bbbce6f8a6cc"
 "tests/expected_values.rs" = "8b46a11682379cd8"
 "tests/expected_values/expect.rs" = "792d9edeea440907"
 "tests/expected_values/replay.rs" = "a02213fca6b03790"
 "tests/instance_shape.rs" = "b726a7c2c89d1007"
 "tests/model_log.rs" = "c426dbbc440e8d11"
 "tests/random_walk.rs" = "a0f0b3db01998f5d"
-"tests/search_log.rs" = "599a8e03b1b08717"
+"tests/search_log.rs" = "7e168c56408da7f9"
 "tests/write_assignment.rs" = "000a5a29e11a4987"
 
 [walk]
