@@ -490,15 +490,6 @@ reason = "同値: スラブの段 (3) の `live_count` は、どこからも読�
 
 [[survivor]]
 file = "src/moves.rs"
-function = "Mirror::live"
-operator = "||→&&"
-original = "l == 0 || self.live_count[(l - 1) & 3][e as usize] > 0"
-nth = 1
-class = "missed"
-reason = "時間切れ:`live` が 0 段以外で常に偽になり、引ける手がほとんど無くなる。`draw` の `loop` が終わらなくなると言い切れない (0 段の `live` は別の段の表を読むので値が不定)。単独で上限 570 秒でも終わらなかった。"
-
-[[survivor]]
-file = "src/moves.rs"
 function = "Mirror::adjust_live"
 operator = "if c→if true"
 original = "if l < 3 && (before == 0) != (now == 0) {…}"
@@ -513,7 +504,7 @@ operator = "&&→||"
 original = "if l < 3 && (before == 0) != (now == 0) {…}"
 nth = 1
 class = "missed"
-reason = "時間切れ:`adjust_live` の再帰の条件が `l < 3 || 反転` になり、3 段以上でも反転するたびに続く。終わらないと言い切れない。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`adjust_live` の再帰の条件が `l < 3 || 反転` になり、3 段以上でも反転するたびに続く。終わらないと言い切れない。最初の走りで、単独で上限 570 秒まで待っても終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -522,7 +513,7 @@ operator = "<→>="
 original = "if l < 3 && (before == 0) != (now == 0) {…}"
 nth = 1
 class = "missed"
-reason = "時間切れ:`adjust_live` が 3 段以上でしか再帰せず、0〜2 段の生きた要素の数が更新されない。引ける手が尽きて `draw` が終わらなくなるかもしれないが、言い切れない。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`adjust_live` が 3 段以上でしか再帰せず、0〜2 段の生きた要素の数が更新されない。引ける手が尽きて `draw` が終わらなくなるかもしれないが、言い切れない。最初の走りで、単独で上限 570 秒まで待っても終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -540,7 +531,7 @@ operator = "1→0"
 original = "self.adjust_live(l + 1, p, if now > 0 {…} else {…});"
 nth = 1
 class = "missed"
-reason = "時間切れ:`adjust_live` が同じ段へ再帰する (`l + 0`)。反転が続く限り終わらないが、終わらないと言い切れない。単独で上限 570 秒でも終わらなかった。"
+reason = "時間切れ:`adjust_live` が同じ段へ再帰する (`l + 0`)。反転が続く限り終わらないが、終わらないと言い切れない。最初の走りで、単独で上限 570 秒まで待っても終わらなかった。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -676,6 +667,15 @@ original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
 nth = 1
 class = "missed"
 reason = "手の引き方だけが変わる: 挿入の行き先を、空のブロックと空でないブロックのどちらにするかの選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "0.2→0.0"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 行き先に空のブロックを引いた時に、そのまま空のブロックへ入れる割合が 2 割から 0 になる (`rng.unit() >= 0.0` は常に真で、必ず空でないブロックを引き直す)。データを足す前の最初の走りでは、網羅の表のマスが 1 つ最小の回数に届かなくなって落ちていた。データを足した今は、どのマスも届くので落ちない。"
 
 [[survivor]]
 file = "src/moves.rs"
