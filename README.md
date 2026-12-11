@@ -11,3 +11,36 @@
 ## 検証
 
 入口は `cargo xtask verify` の 1 つである。整形・`unsafe` の規則・lint・Debug と Release のテストを順に走らせ、最初に落ちた段で止まる。CI も同じ入口を呼ぶ。
+
+## 定期の検査
+
+入口は `cargo xtask periodic` である。基盤のクレート (`kind = "foundation"`) の `src` を、基盤のテストだけで見る。カバレッジは doctest を数えない。`.github/workflows/periodic.yml` が、週 1 回、手動の起動、定期の検査のファイルを変えた PR で、同じ入口を呼ぶ。`cargo xtask verify` は、この検査を走らせない。
+
+| 検査 | 見るもの | 今 | 理由と、置く条件 |
+|---|---|---|---|
+| カバレッジ | 基盤のテストが通らない関数と行 | 走らせる | 対象が今ある |
+| 変異 | 基盤のソースへの変異を、基盤のテストが捕まえる割合 | 走らせる | 対象が今ある |
+| 証明の対応 | 基盤の `unsafe` の Lean の証明が閉じること | 走らせる。記録が 0 件の間は、空で通る | `proofs/unsafe-sites.json` に記録が 1 件でも出ると落ちる。Lean を走らせる段を、そのときに足す |
+| Miri | 基盤の `unsafe` の未定義動作 | 置かない | 基盤に `unsafe` が無く、通常の依存も無いので、対象が無い。Miri は nightly が要る。記録か、基盤のクレートの通常の依存が 1 件でも出ると、この段が落ちて知らせる。Miri を走らせる段を、そのときに足す |
+
+写した Rust の定義が変わっていないことは、`cargo xtask verify` の `unsafe` の検査が、記録の字句のハッシュで見る。証明の対応と Miri の段は、同じ `unsafe` の検査に指摘があると落ちる。
+
+`cargo xtask periodic <段>` は、1 つの段だけを走らせる。段の名前は `coverage`・`mutants`・`proofs`・`miri` である。
+
+### 道具
+
+| 道具 | 版 | 使う段 |
+|---|---|---|
+| `cargo-llvm-cov` | 0.9.4 | カバレッジ |
+| `cargo-mutants` | 27.1.0 | 変異 |
+| rustup の `llvm-tools` | 固定した Rust の版に付くもの | カバレッジ |
+
+道具は入口が入れる。入口は `cargo install --locked --version <版> --root target/tools <道具>` と `rustup component add llvm-tools` を呼ぶ。実行ファイルは `target/tools` に入り、`~/.cargo/bin` は変わらない。版の正本は `xtask/src/periodic/tools.rs` である。
+
+### 穴の扱い
+
+- 既知の穴は、`periodic/known-holes.json` に、ソースのファイルごとの数で記録する。数えるのは、テストが通らない関数と、生き残った変異である。
+- 実測が記録と合わなければ、検査は落ちる。実測が多いときは、新しい穴がある。実測が少ないときは、記録を下げ忘れている。
+- 検査が落ちたら、穴のあるソースのファイル 1 つにつき issue を 1 つ開く。通らない関数と生き残った変異は、同じファイルなら同じ issue に入れる。
+- 穴を塞ぐ PR は、同じ PR で記録の数を下げる。数を上げる PR は、届かない理由か issue の番号を本文に書く。
+- 通らない行は報告だけで、検査を落とさない。行の数は整形で変わるためである。
