@@ -1,8 +1,11 @@
 mod coverage;
 mod known_holes;
 mod mutants;
+mod parts;
 mod tools;
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +13,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use known_holes::{HoleFinding, KnownHoles};
+use parts::Partition;
 use serde_json::Value;
 
 use crate::unsafe_check::{self, CrateInfo, CrateKind, Files, Finding, Record, row, table};
@@ -35,11 +39,35 @@ impl Outcome {
     }
 }
 
+enum MutantsScope {
+    Whole,
+    Part { name: String, files: Vec<String> },
+}
+
+impl MutantsScope {
+    fn label(&self) -> String {
+        match self {
+            Self::Whole => "基盤の全体".to_string(),
+            Self::Part { name, .. } => format!("部分 {name}"),
+        }
+    }
+}
+
 struct Context {
     root: PathBuf,
     foundation: Vec<CrateInfo>,
     files: Files,
+    partition: Partition,
+    mutants_scope: MutantsScope,
     unsafe_facts: UnsafeFacts,
+}
+
+fn source_dirs(foundation: &[CrateInfo]) -> Vec<String> {
+    foundation
+        .iter()
+        .map(|krate| Path::new(&krate.dir).join("src"))
+        .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+        .collect()
 }
 
 struct UnsafeFacts {
@@ -87,8 +115,14 @@ impl Context {
             );
         }
         let metadata = workspace::cargo_metadata(&cargo, None)?;
+        let partition = Partition::new(
+            loaded.files.sources.keys().map(String::as_str),
+            &source_dirs(&foundation),
+        );
         Ok(Self {
             root: loaded.root,
+            partition,
+            mutants_scope: MutantsScope::Whole,
             unsafe_facts: UnsafeFacts {
                 records,
                 unsafe_check_findings,
@@ -131,29 +165,83 @@ const STEPS: [PeriodicStep; 4] = [
 
 fn usage() {
     let keys: Vec<&str> = STEPS.iter().map(|step| step.key).collect();
-    eprintln!("使い方: cargo xtask periodic [{}]", keys.join("|"));
+    eprintln!("使い方: cargo xtask periodic [{}]...", keys.join("|"));
+    eprintln!("        cargo xtask periodic mutants --part <部分>");
+    eprintln!("        cargo xtask periodic parts");
+}
+
+fn step_index(key: &str) -> Option<usize> {
+    STEPS.iter().position(|step| step.key == key)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Request {
+    Steps(Vec<usize>),
+    MutantsPart(String),
+    Parts,
+}
+
+impl Request {
+    fn parse(args: &[&str]) -> Option<Self> {
+        if args == ["parts"] {
+            return Some(Self::Parts);
+        }
+        let mut steps = BTreeSet::new();
+        let mut part = None;
+        let mut rest = args.iter();
+        while let Some(&arg) = rest.next() {
+            if arg == "--part" {
+                if part.replace(*rest.next()?).is_some() {
+                    return None;
+                }
+            } else {
+                steps.insert(step_index(arg)?);
+            }
+        }
+        match part {
+            None if steps.is_empty() => Some(Self::Steps((0..STEPS.len()).collect())),
+            None => Some(Self::Steps(steps.into_iter().collect())),
+            Some(name) if steps == BTreeSet::from([step_index("mutants")?]) => {
+                Some(Self::MutantsPart(name.to_string()))
+            }
+            Some(_) => None,
+        }
+    }
 }
 
 pub fn run(args: &[&str]) -> bool {
-    let selected: Vec<usize> = match args {
-        [] => (0..STEPS.len()).collect(),
-        [key] => match STEPS.iter().position(|step| step.key == *key) {
-            Some(index) => vec![index],
-            None => {
-                usage();
-                return false;
-            }
-        },
-        _ => {
-            usage();
-            return false;
-        }
+    let Some(request) = Request::parse(args) else {
+        usage();
+        return false;
     };
-    let context = match Context::load() {
+    let mut context = match Context::load() {
         Ok(context) => context,
         Err(message) => {
             println!("検査を始められません: {message}");
             return false;
+        }
+    };
+    let selected = match request {
+        Request::Steps(selected) => selected,
+        Request::Parts => {
+            return parts::run_plan(&context).unwrap_or_else(|message| {
+                println!("検査を完了できません: {message}");
+                false
+            });
+        }
+        Request::MutantsPart(name) => {
+            let Some(files) = context.partition.files(&name) else {
+                println!(
+                    "部分 {name} はありません。ある部分: {}",
+                    context.partition.names().join(", ")
+                );
+                return false;
+            };
+            context.mutants_scope = MutantsScope::Part {
+                files: files.to_vec(),
+                name,
+            };
+            step_index("mutants").into_iter().collect()
         }
     };
 
@@ -234,12 +322,7 @@ fn run_coverage(context: &Context) -> Result<Outcome, String> {
 
     let lcov = fs::read_to_string(&lcov_path)
         .map_err(|e| format!("{} を読めません: {e}", lcov_path.display()))?;
-    let source_dirs: Vec<String> = context
-        .foundation
-        .iter()
-        .map(|krate| Path::new(&krate.dir).join("src"))
-        .map(|dir| dir.to_string_lossy().replace('\\', "/"))
-        .collect();
+    let source_dirs = source_dirs(&context.foundation);
     let source_dirs: Vec<&str> = source_dirs.iter().map(String::as_str).collect();
     let root = context.root.to_string_lossy();
     let report = coverage::parse(&lcov, &root, &source_dirs);
@@ -279,6 +362,20 @@ fn clean_coverage_build(context: &Context) -> Result<(), String> {
     )
 }
 
+fn mutants_command(context: &Context, scope: &MutantsScope) -> Command {
+    let mut command = tools::command(&context.root, &tools::MUTANTS);
+    for krate in &context.foundation {
+        command.args(["--package", &krate.name]);
+    }
+    command.arg("--no-config");
+    if let MutantsScope::Part { files, .. } = scope {
+        for file in files {
+            command.args(["--file", file]);
+        }
+    }
+    command
+}
+
 fn run_mutants(context: &Context) -> Result<Outcome, String> {
     let known = KnownHoles::load(&context.root)?;
     tools::ensure(&context.root, &tools::MUTANTS)?;
@@ -289,15 +386,29 @@ fn run_mutants(context: &Context) -> Result<Outcome, String> {
     }
     fs::create_dir_all(&output).map_err(|e| format!("{} を作れません: {e}", output.display()))?;
 
+    match &context.mutants_scope {
+        MutantsScope::Whole => println!("範囲: {}", context.mutants_scope.label()),
+        MutantsScope::Part { name, files } => {
+            println!(
+                "範囲: {} (ファイル {} 個)",
+                context.mutants_scope.label(),
+                files.len()
+            );
+            if parts::count_mutants(context, &context.mutants_scope)? == 0 {
+                return Err(format!(
+                    "部分 {name} には、変異が 0 個です。走らせるものがありません。\
+                     変異のある部分は cargo xtask periodic parts の表で分かります"
+                ));
+            }
+        }
+    }
+
     let jobs = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(4);
-    let mut command = tools::command(&context.root, &tools::MUTANTS);
-    for krate in &context.foundation {
-        command.args(["--package", &krate.name]);
-    }
+    let mut command = mutants_command(context, &context.mutants_scope);
     command
-        .args(["--no-config", "--no-shuffle", "--jobs", &jobs.to_string()])
+        .args(["--no-shuffle", "--jobs", &jobs.to_string()])
         .args(["--timeout", MUTANT_TEST_TIMEOUT_SECS])
         .args(["--output", mutants::OUTPUT_DIR])
         .args(["--colors", "never", "--cargo-arg=--locked"]);
@@ -322,11 +433,22 @@ fn run_mutants(context: &Context) -> Result<Outcome, String> {
     let text =
         fs::read_to_string(&path).map_err(|e| format!("{} を読めません: {e}", path.display()))?;
     let report = mutants::parse(&text)?;
-    let held = known.counts(known_holes::HoleKind::MissedMutants);
+    let all_known = known.counts(known_holes::HoleKind::MissedMutants);
+    let held = match &context.mutants_scope {
+        MutantsScope::Whole => Cow::Borrowed(all_known),
+        MutantsScope::Part { name, .. } => {
+            Cow::Owned(context.partition.records_of(all_known, name))
+        }
+    };
+    let held = held.as_ref();
     print!("{}", mutants::render(&report, held));
     let tally = report.tally();
     if tally.caught + tally.missed == 0 {
-        println!("\n捕まえた変異も生き残った変異も 0 個です。空の結果は通しません");
+        println!(
+            "\n捕まえた変異も生き残った変異も 0 個です (実行できない {} 個、時間切れ {} 個)。\
+             テストが判定した変異が 1 個も無い結果は、通しません",
+            tally.unviable, tally.timeout
+        );
     }
     let findings = mutants::findings(&report, held);
     print_findings(&findings);
@@ -537,9 +659,74 @@ mod tests {
         assert_eq!(keys, ["coverage", "mutants", "proofs", "miri"]);
     }
 
+    fn steps(indices: &[usize]) -> Option<Request> {
+        Some(Request::Steps(indices.to_vec()))
+    }
+
     #[test]
-    fn unknown_step_name_is_refused() {
+    fn no_argument_selects_every_step() {
+        assert_eq!(Request::parse(&[]), steps(&[0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn one_step_key_selects_that_step() {
+        assert_eq!(Request::parse(&["mutants"]), steps(&[1]));
+    }
+
+    #[test]
+    fn several_step_keys_run_in_step_order_each_once() {
+        assert_eq!(
+            Request::parse(&["coverage", "proofs", "miri"]),
+            steps(&[0, 2, 3])
+        );
+        assert_eq!(
+            Request::parse(&["miri", "coverage", "proofs"]),
+            steps(&[0, 2, 3])
+        );
+        assert_eq!(
+            Request::parse(&["proofs", "proofs", "coverage", "proofs"]),
+            steps(&[0, 2])
+        );
+    }
+
+    #[test]
+    fn mutants_with_a_part_selects_that_part() {
+        assert_eq!(
+            Request::parse(&["mutants", "--part", "spec"]),
+            Some(Request::MutantsPart("spec".to_string()))
+        );
+        assert_eq!(
+            Request::parse(&["--part", "spec", "mutants"]),
+            Some(Request::MutantsPart("spec".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_part_is_refused_unless_the_selection_is_exactly_mutants() {
+        assert_eq!(Request::parse(&["--part", "spec"]), None);
+        assert_eq!(Request::parse(&["coverage", "--part", "spec"]), None);
+        assert_eq!(
+            Request::parse(&["mutants", "coverage", "--part", "spec"]),
+            None
+        );
+        assert_eq!(Request::parse(&["mutants", "--part"]), None);
+        assert_eq!(
+            Request::parse(&["mutants", "--part", "a", "--part", "b"]),
+            None
+        );
+    }
+
+    #[test]
+    fn parts_is_a_request_of_its_own() {
+        assert_eq!(Request::parse(&["parts"]), Some(Request::Parts));
+        assert_eq!(Request::parse(&["parts", "mutants"]), None);
+        assert_eq!(Request::parse(&["coverage", "parts"]), None);
+    }
+
+    #[test]
+    fn an_unknown_key_is_refused() {
+        assert_eq!(Request::parse(&["nonsense"]), None);
+        assert_eq!(Request::parse(&["coverage", "nonsense"]), None);
         assert!(!run(&["nonsense"]));
-        assert!(!run(&["coverage", "mutants"]));
     }
 }
