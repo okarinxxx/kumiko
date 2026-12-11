@@ -9,6 +9,6 @@ publish = false
 kind = "tool"
 
 [dependencies]
-kumiko = { path = "../crates/kumiko" }
+kumiko-provenance = { path = "../crates/kumiko-provenance" }
 proc-macro2 = { version = "1.0.107", default-features = false }
 serde_json = "1.0.157"

@@ -1,11 +1,14 @@
 //! 題材の探索のログ。先頭に来歴の節が出て、評価器のクレートの記録 (`provenance.toml`) の値が載る。
 //!
 //! 記録に無い項目 (たとえば、変異の検出率が書かれていないとき) は、省かずに「不明」と出る。
+//! 記録がこのビルドのソースと合わないとき (ソースを直して、記録を書き直していないとき) は、記録に由来する
+//! 項目が全て「不明」と出る。ソースと記録が合うことは、`cargo xtask provenance check` が確かめる。
 //! 見本を見るには、`cargo test -p nested-partition --test search_log -- --nocapture` を走らせる。
 #![forbid(unsafe_code)]
 
 use std::num::NonZeroU64;
 
+use kumiko::provenance::Fit;
 use kumiko::search::{Config, End, anneal};
 use kumiko::solve::{Budget, solve};
 use nested_partition::NestedPartition;
@@ -36,9 +39,7 @@ fn log(sample_every: Option<NonZeroU64>) -> String {
 /// 記録のファイルが読める形である。
 #[test]
 fn the_record_of_the_crate_is_readable_and_names_the_crate() {
-    let record = provenance();
-    assert_eq!(record.evaluator.as_deref(), Some("nested-partition"));
-    assert_eq!(record.unsafe_forbidden, Some(true));
+    assert_eq!(provenance().evaluator(), Some("nested-partition"));
 }
 
 #[test]
@@ -46,12 +47,24 @@ fn the_log_starts_with_the_provenance_section_of_this_crate() {
     let text = log(NonZeroU64::new(50));
     println!("{text}");
     assert!(
-        text.starts_with("来歴 (この探索の評価器が通した検査)\n"),
+        text.starts_with(
+            "来歴 (この探索の評価器が通した検査)
+"
+        ),
         "{text}"
     );
-    assert!(text.contains("  評価器: nested-partition\n"), "{text}");
     assert!(
-        text.contains("  unsafe の禁止: 評価器のクレートが禁じている\n"),
+        text.contains(
+            "  評価器: nested-partition
+"
+        ),
         "{text}"
     );
+    let unsafe_line = match provenance().fit() {
+        Fit::Matches => "  unsafe の禁止: 評価器のクレートが禁じている
+",
+        Fit::Differs => "  unsafe の禁止: 不明 (来歴の記録が、このビルドのソースと合わない。cargo xtask provenance record で書き直す)
+",
+    };
+    assert!(text.contains(unsafe_line), "{text}");
 }

@@ -1,26 +1,23 @@
 //! `cargo xtask provenance`: 評価器の来歴の記録 (`provenance.toml`) を書き、今のソースと合うことを確かめる。
 //!
 //! - `record -p <パッケージ>`: 今のソースのハッシュと、乱歩の結果と、変異の道具の出力から、記録を書く。
-//!   乱歩の結果と変異の出力は、ソースより新しいものだけを使う。古いか無いものは、その項目を書かない
+//!   乱歩の結果と変異の出力は、書いたときのソースのハッシュが今のソースのハッシュと同じものだけを使う
+//!   (更新の時刻では比べない)。別のハッシュか、ハッシュの無いものは、その項目を書かない
 //!   (探索のログには「不明」と出る)。
 //! - `check`: 評価器のクレートごとに、記録のハッシュが今のソースと合うこと、クレートの根に
-//!   `#![forbid(unsafe_code)]` があることを確かめる。合わなければ、どのファイルが変わったかを言って落ちる。
+//!   `#![forbid(unsafe_code)]` と `build.rs` があることを確かめる。ソースは、クレートの根の下の全てのファイル
+//!   (`src/`・`tests/`・`data/`・`Cargo.toml` など) である。合わなければ、どのファイルが変わったかを言って落ちる。
 
 mod mutation;
-mod source;
 
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kumiko::provenance::{Provenance, walk_result_path};
+use kumiko_provenance::{Change, Provenance, RECORD_FILE, Source, WalkResult, walk_result_path};
 
 use crate::unsafe_check::{CrateInfo, CrateKind, has_unconditional_forbid};
 use crate::workspace::{self, Loaded};
-use source::Change;
-
-/// 評価器のクレートの根にある、記録のファイルの名前。
-pub const RECORD_FILE: &str = "provenance.toml";
 
 /// 検査が落ちる理由 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +47,9 @@ enum Finding {
         package: String,
         file: String,
     },
+    NoBuildScript {
+        package: String,
+    },
     SourceUnreadable {
         package: String,
         error: String,
@@ -60,8 +60,8 @@ enum Finding {
 fn how_to_record(package: &str) -> String {
     format!(
         "記録の書き方: 評価器のクレートの網羅のテストを Release で走らせ (乱歩の結果が書き出される)、\
-         変異の道具 (cargo xtask mutate -p {package}) を走らせてから、cargo xtask provenance record -p {package} を走らせてください。\
-         ソースを直したら、同じ手順で書き直します"
+         変異の道具の出力 (target/mutate/{package}/report.md) があれば、それを今のソースで走らせ直してから、\
+         cargo xtask provenance record -p {package} を走らせてください。ソースを直したら、同じ手順で書き直します"
     )
 }
 
@@ -92,7 +92,7 @@ impl fmt::Display for Finding {
             Self::SourceDiffers { package, changes } => {
                 write!(
                     f,
-                    "評価器 {package}: 来歴の記録が、今のソースと合いません (記録が古いか、記録のあとでソースが変わりました)。"
+                    "評価器 {package}: 来歴の記録が、今のソース (評価器のクレートの全てのファイル) と合いません (記録が古いか、記録のあとでソースが変わりました)。"
                 )?;
                 for change in changes {
                     match change {
@@ -113,6 +113,11 @@ impl fmt::Display for Finding {
             Self::MissingForbid { package, file } => write!(
                 f,
                 "評価器 {package}: {file} の先頭に、無条件の #![forbid(unsafe_code)] がありません。足してください"
+            ),
+            Self::NoBuildScript { package } => write!(
+                f,
+                "評価器 {package}: build.rs がありません。ビルドの時のソースのハッシュを埋めないと、探索のログは記録がビルドと合うか分かりません。\
+                 build.rs に kumiko_provenance::emit_source_hash() を呼ばせ、[build-dependencies] に kumiko-provenance を足してください"
             ),
             Self::SourceUnreadable { package, error } => {
                 write!(f, "評価器 {package}: ソースを読めません。{error}")
@@ -164,6 +169,11 @@ fn check_crate(loaded: &Loaded, krate: &CrateInfo) -> Vec<Finding> {
         })
         .collect();
     let dir = crate_dir(loaded, krate);
+    if !dir.join("build.rs").is_file() {
+        findings.push(Finding::NoBuildScript {
+            package: package.clone(),
+        });
+    }
     let text = match fs::read_to_string(dir.join(RECORD_FILE)) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -198,10 +208,10 @@ fn check_crate(loaded: &Loaded, krate: &CrateInfo) -> Vec<Finding> {
         findings.push(Finding::NoSource { package });
         return findings;
     };
-    match source::current(&dir) {
+    match Source::read(&dir) {
         Err(error) => findings.push(Finding::SourceUnreadable { package, error }),
         Ok(now) => {
-            let changes = source::changes(recorded, &now);
+            let changes = recorded.changes(&now);
             if !changes.is_empty() {
                 findings.push(Finding::SourceDiffers { package, changes });
             } else if recorded.hash != now.hash {
@@ -243,34 +253,35 @@ pub fn check(manifest: Option<&Path>) -> bool {
     false
 }
 
-/// 古い入力は使わない。`input` がソースより新しければ、その文を返す。
-fn fresh_input(
-    path: &Path,
-    newest_source: Option<std::time::SystemTime>,
-    what: &str,
-) -> Result<String, String> {
-    let modified = fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .map_err(|e| format!("{what} ({}) がありません ({e})", path.display()))?;
-    if newest_source.is_some_and(|newest| modified < newest) {
-        return Err(format!(
-            "{what} ({}) が、今のソースより古いので使いません。ソースを直したあとで走らせ直してください",
+/// 乱歩の結果を読む。書いたときのソースのハッシュが、今のソースのハッシュと同じものだけを使う。
+fn read_walk(path: &Path, now: &str) -> Result<WalkResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| {
+        format!(
+            "乱歩の結果 ({}) を読めません ({e})。評価器のクレートの網羅のテストを Release で走らせてください",
             path.display()
-        ));
-    }
-    fs::read_to_string(path).map_err(|e| format!("{what} ({}) を読めません: {e}", path.display()))
-}
-
-fn read_walk(path: &Path, newest: Option<std::time::SystemTime>) -> Result<Provenance, String> {
-    let text = fresh_input(path, newest, "乱歩の結果")?;
-    let result = Provenance::parse(&text).map_err(|e| format!("乱歩の結果を読めません。{e}"))?;
-    if result.walk.is_none() {
+        )
+    })?;
+    let result = WalkResult::parse(&text).map_err(|e| format!("乱歩の結果を読めません。{e}"))?;
+    if result.source_hash != now {
         return Err(format!(
-            "乱歩の結果 ({}) に [walk] がありません",
-            path.display()
+            "乱歩の結果 ({}) は、別のソースのハッシュ {} で出たもので、今のソースのハッシュ {now} と違うので使いません。\
+             今のソースで、網羅のテストを Release で走らせ直してください",
+            path.display(),
+            result.source_hash
         ));
     }
     Ok(result)
+}
+
+/// 変異の道具の出力を読む。書いたときのソースのハッシュが、今のソースのハッシュと同じものだけを使う。
+fn read_mutation(path: &Path, now: &str) -> Result<kumiko_provenance::MutationSummary, String> {
+    let text = fs::read_to_string(path).map_err(|e| {
+        format!(
+            "変異の道具の出力 ({}) を読めません ({e})。変異の道具の出力があれば、それを使います",
+            path.display()
+        )
+    })?;
+    mutation::parse(&text, now).map_err(|e| format!("変異の道具の出力を読めません。{e}"))
 }
 
 /// 記録を書く。
@@ -301,25 +312,23 @@ fn try_record(package: &str, manifest: Option<&Path>) -> Result<(), String> {
         ));
     }
     let dir = crate_dir(&loaded, krate);
-    let files = source::files(&dir)?;
-    let newest = source::newest_modified(&files)?;
-    let source = source::current(&dir)?;
+    let source = Source::read(&dir)?;
+    let now = source.hash.clone();
+    let file_count = source.files.len();
 
     let walk_path = walk_result_path(&loaded.target_directory.join("tmp"), package);
-    let walk = read_walk(&walk_path, newest).map(|result| result.walk);
+    let walk = read_walk(&walk_path, &now);
     let report_path = loaded
         .target_directory
         .join("mutate")
         .join(package)
         .join("report.md");
-    let mutation = fresh_input(&report_path, newest, "変異の道具の出力").and_then(|text| {
-        mutation::parse(&text).map_err(|e| format!("変異の道具の出力を読めません。{e}"))
-    });
+    let mutation = read_mutation(&report_path, &now);
 
     let record = Provenance {
         evaluator: Some(package.to_owned()),
         source: Some(source),
-        walk: walk.as_ref().ok().copied().flatten(),
+        walk: walk.as_ref().ok().map(|result| result.walk),
         mutation: mutation.as_ref().ok().copied(),
         unsafe_forbidden: Some(true),
     };
@@ -328,7 +337,7 @@ fn try_record(package: &str, manifest: Option<&Path>) -> Result<(), String> {
         .map_err(|e| format!("{} を書けません: {e}", target.display()))?;
 
     println!("記録を書きました: {}", target.display());
-    println!("  評価器のソース: {} ファイル", files.len());
+    println!("  評価器のソース: {file_count} ファイル (クレートの根の下の全てのファイル)");
     println!("  unsafe の禁止: 書きました (クレートの根に #![forbid(unsafe_code)] があります)");
     match &walk {
         Ok(_) => println!("  乱歩: 書きました"),

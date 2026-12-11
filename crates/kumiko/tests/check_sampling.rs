@@ -241,3 +241,56 @@ fn a_sampled_check_with_a_period_of_one_stops_on_the_first_wrong_trial() {
         assert_eq!(sampling.matched, finding.site.trial - 1);
     }
 }
+
+/// 一からの評価だけが誤る評価器 (差分は正しい。高い値は最良を下回らないので、関門は見ない) を、抜き取りが捕まえる。
+/// 抜き取った試行が確定して、一からの評価が走ったとき、その口も比べる。
+#[test]
+fn a_sampled_check_compares_the_full_evaluation_that_follows_a_sampled_commit() {
+    let model = model();
+    let (outcome, _) = run(&model, Fault::FullEvaluationReturnsHigh, &sampled(1, 1));
+    let finding = stopped_by_check(&outcome);
+    assert_eq!(
+        finding.site.after,
+        Call::FullEvaluate,
+        "{}",
+        outcome.report()
+    );
+    let Detail::Mismatch(Cause::Objective { .. }) = &finding.detail else {
+        panic!("{}", outcome.report());
+    };
+    if !cfg!(debug_assertions) {
+        let sampling = outcome.report().stats.sampling.expect("抜き取りの数");
+        assert_eq!(sampling.taken, finding.site.trial);
+        assert_eq!(
+            sampling.matched, sampling.taken,
+            "その試行の手を当てた後と確定の後は一致で、食い違うのは、続く一からの評価の口である"
+        );
+    }
+}
+
+/// 抜き取った試行が、照合でない理由 (有限でない値) で止まったときは、その試行は照合にかかっていない。
+/// 抜き取った数と一致した数は同じで、照合の不一致に見えない。
+#[test]
+fn a_sampled_trial_that_stops_before_the_check_is_not_counted_as_a_mismatch() {
+    let model = model();
+    let (outcome, _) = run(&model, Fault::NonFiniteTrial, &sampled(1, 1));
+    let report = outcome.report();
+    let Some(Stop::NonFiniteTrial { objective }) = report.stop() else {
+        panic!(
+            "有限でない値で止まるはずでした:
+{report}"
+        );
+    };
+    assert!(objective.is_nan());
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let sampling = report.stats.sampling.expect("抜き取りの数");
+    assert_eq!(
+        (sampling.taken, sampling.matched),
+        (4, 4),
+        "実行可能な 4 試行が照合にかかり、5 回目は照合の前に止まった
+{report}"
+    );
+    assert!(report.stats.trials() > 4, "実行不能の試行も数える");
+}

@@ -7,3 +7,6 @@ publish = false
 
 [package.metadata.kumiko]
 kind = "foundation"
+
+[dependencies]
+kumiko-provenance = { path = "../kumiko-provenance" }

@@ -9,16 +9,21 @@ pub mod moves;
 
 pub use evaluator::NestedPartition;
 
-/// この評価器のクレートの来歴の記録 (`provenance.toml`)。ソースのハッシュ・乱歩の結果・変異の検出率・
-/// `unsafe` の禁止を持つ。探索の結果に [`Report::with_provenance`](kumiko::search::Report::with_provenance) で付けると、
-/// 探索のログの先頭に出る。記録は `cargo xtask provenance record -p nested-partition` が書き、
-/// ソースと合うことは `cargo xtask provenance check` が確かめる。
+/// この評価器のクレートの来歴の記録 (`provenance.toml`) と、それがこのビルドのソースと合うか。
+/// 探索の結果に [`Report::with_provenance`](kumiko::search::Report::with_provenance) で付けると、
+/// 探索のログの先頭に出る。合わなければ、ログは記録に由来する項目を全て「不明」と出す。
+///
+/// 記録は `cargo xtask provenance record -p nested-partition` が書き、ソースと合うことは
+/// `cargo xtask provenance check` が確かめる。ビルドの時のソースのハッシュは、`build.rs` が埋める。
+/// 記録が保証するのは、このクレートの中だけである (kumiko の側が変わったことは分からない)。
 ///
 /// # Panics
 ///
-/// 記録のファイルが読めない形のとき。記録は道具が書くので、手で壊したときだけ起きる。
+/// 記録のファイルが読めない形のとき。
 #[must_use]
-pub fn provenance() -> kumiko::provenance::Provenance {
-    kumiko::provenance::Provenance::parse(include_str!("../provenance.toml"))
-        .unwrap_or_else(|error| panic!("provenance.toml を読めません: {error}"))
+pub fn provenance() -> kumiko::provenance::Standing {
+    kumiko::provenance::embedded(
+        include_str!("../provenance.toml"),
+        env!("KUMIKO_SOURCE_HASH"),
+    )
 }

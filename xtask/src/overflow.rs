@@ -10,7 +10,8 @@ use std::process::Command;
 use crate::unsafe_check::CrateKind;
 use crate::workspace;
 
-/// このプロファイルのビルドで、`cfg!(overflow_checks)` が真であることを、テストに確かめさせる環境変数。
+/// このプロファイルのビルドで、整数のあふれの検査が効いていることを、テストに確かめさせる環境変数
+/// (テストは、あふれる和を実際に走らせて確かめる。`cfg!(overflow_checks)` は安定していない)。
 /// プロファイルから `overflow-checks` が消えても、テストが検査なしの側へ黙って回らないようにする。
 pub const EXPECT_ENV: &str = "KUMIKO_EXPECT_OVERFLOW_CHECKS";
 

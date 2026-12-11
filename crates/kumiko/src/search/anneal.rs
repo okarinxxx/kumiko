@@ -8,7 +8,7 @@ use super::evaluator::Evaluator;
 use super::rng::Rng;
 use super::stats::{Checking, FullEvaluations, Improvement, MoveStats, Sampling, Stats};
 use crate::check::{Check, Finding};
-use crate::provenance::{Disclosure, Provenance};
+use crate::provenance::{Disclosure, Standing};
 use crate::solve::{Gate, Rejection, Verdict, Verified};
 use crate::spec::{Assignment, AssignmentError};
 
@@ -59,7 +59,8 @@ pub enum End {
 /// 焼きなましの結果。[`Display`](fmt::Display) で、人が読む文になる。
 ///
 /// 文の先頭に、来歴の節 ([`Disclosure`]) が付く。評価器の記録は、[`Report::with_provenance`] で付ける。
-/// 付けなければ、記録に由来する項目は、全て「不明」と出る。
+/// 付けなければ、記録に由来する項目は、全て「不明」と出る。付けた記録が、評価器のビルドのソースと
+/// 合わないときも、同じである ([`Standing`])。
 ///
 /// 最良解は持たない。関門が持つ ([`Outcome::best`](crate::solve::Outcome::best))。
 #[derive(Debug, Clone)]
@@ -69,8 +70,8 @@ pub struct Report {
     pub stats: Stats,
     /// この探索が、評価器の試行を仕様と比べた範囲。
     pub checking: Checking,
-    /// 評価器の来歴の記録。付けていなければ `None`。
-    pub provenance: Option<Provenance>,
+    /// 評価器の来歴の記録と、それがビルドのソースと合うか。付けていなければ `None`。
+    pub provenance: Option<Standing>,
 }
 
 impl Report {
@@ -84,7 +85,7 @@ impl Report {
     }
 
     /// 評価器の来歴の記録を付ける。文の先頭の来歴の節に出る。評価器の口 ([`Evaluator`]) は、記録を受け取らない。
-    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+    pub fn with_provenance(mut self, provenance: Standing) -> Self {
         self.provenance = Some(provenance);
         self
     }
@@ -235,7 +236,8 @@ impl Ledger<'_, '_> {
         }
     }
 
-    /// 一からの評価の後の照合。Debug のビルドだけが呼ぶ (抜き取りは、`try_move` から確定か取り消しまでを比べる)。
+    /// 一からの評価の後の照合。照合が手元にあるとき (Debug のビルドの全ての試行と、抜き取った試行) だけ比べる。
+    /// 仕様の全構築は増えない (確定の写しの評価と比べる)。
     #[inline(always)]
     fn check_full_evaluate<E: Evaluator>(
         &mut self,
@@ -243,10 +245,10 @@ impl Ledger<'_, '_> {
         returned: Option<f64>,
     ) -> Result<(), Halt> {
         match &mut self.check {
-            Some(check) if cfg!(debug_assertions) => check
+            Some(check) => check
                 .after_full_evaluate(evaluator, returned)
                 .map_err(halt_on),
-            _ => Ok(()),
+            None => Ok(()),
         }
     }
 
@@ -287,9 +289,6 @@ impl Ledger<'_, '_> {
 
     /// 試行を 1 つ引いて、受理か取り消しで終える。実行可能な手を確定か取り消しで終えたら `true`、
     /// 実行不能で取り消したら `false` (同じ段で、次の試行を引く)。
-    ///
-    /// `CHECKED` が真なら、評価器の口の直後に照合を呼ぶ。偽のインスタンスには照合の呼び出しが無く、
-    /// 熱いループの試行は、この形で照合の費用を負わない。
     #[inline(always)]
     fn attempt<E: Evaluator, const CHECKED: bool>(
         &mut self,
@@ -372,9 +371,6 @@ impl Ledger<'_, '_> {
         temperature: f64,
     ) -> Result<bool, Halt> {
         let tried = moves.iter().map(|m| m.drawn).sum();
-        if let Some(sampling) = &mut self.sampling {
-            sampling.taken += 1;
-        }
         let check = Check::new_after(
             self.gate.spec(),
             evaluator,
@@ -384,9 +380,12 @@ impl Ledger<'_, '_> {
         .map_err(halt_on)?;
         self.check = Some(check);
         let settled = self.attempt::<E, true>(evaluator, rng, climb, best, moves, temperature);
-        let matched = self.check.take().as_ref().map_or(0, Check::matched_trials);
-        if let Some(sampling) = &mut self.sampling {
-            sampling.matched += matched;
+        if let (Some(check), Some(sampling)) = (self.check.take(), &mut self.sampling) {
+            // 照合の前に止まった試行 (有限でない値・知らない手の種類) は、照合にかかっていないので数えない。
+            if check.trials() > tried {
+                sampling.taken += 1;
+                sampling.matched += check.matched_trials();
+            }
         }
         settled
     }
@@ -394,15 +393,31 @@ impl Ledger<'_, '_> {
     /// 焼きなましの熱いループ。試行ごとに触るのは、局所変数と、引いた手の種類の回数だけである。
     /// 関門の予算は、上限があるときだけ、`BUDGET_CHECK_STAGES` 段ごとに見る。
     ///
-    /// 照合は、Debug のビルドでは全ての試行に付く。Release のビルドで、抜き取りの周期が有るときは、
-    /// 試行ごとに数えを 1 つ下げ、0 になった試行だけを `sampled_attempt` へ回す。周期が無いときは、
-    /// 数えが 0 に届かず、この 1 つの数え下げだけが残る。
+    /// 照合は、Debug のビルドでは全ての試行に付く。Release のビルドで、抜き取りの周期が有るときだけ、
+    /// 周期の数え ([`EveryNth`]) を持つ版を回す。周期が無いときの版は、数えを持たない ([`NoSampling`])。
     fn cool<E: Evaluator>(
         &mut self,
         evaluator: &mut E,
         start_value: f64,
         best: &mut Best,
         moves: &mut [MoveStats],
+    ) -> Result<End, Halt> {
+        match self.config.sample_every {
+            Some(every) if !cfg!(debug_assertions) => {
+                self.stages_with(evaluator, start_value, best, moves, EveryNth::new(every))
+            }
+            _ => self.stages_with(evaluator, start_value, best, moves, NoSampling),
+        }
+    }
+
+    /// `cool` の本体。`S` が [`NoSampling`] の版は、抜き取りの数えを持たず、抜き取りの分岐が消える。
+    fn stages_with<E: Evaluator, S: Sampler>(
+        &mut self,
+        evaluator: &mut E,
+        start_value: f64,
+        best: &mut Best,
+        moves: &mut [MoveStats],
+        mut sampler: S,
     ) -> Result<End, Halt> {
         let Config {
             seed,
@@ -412,7 +427,6 @@ impl Ledger<'_, '_> {
             scale,
             attempts_per_stage,
             resync_commits,
-            sample_every,
             ..
         } = *self.config;
         let timed = self.gate.remaining().is_some();
@@ -423,8 +437,6 @@ impl Ledger<'_, '_> {
             commits_left: resync_commits,
             resync_commits,
         };
-        let period = sample_every.map_or(u64::MAX, NonZeroU64::get);
-        let mut until_sample = period;
         let ratio = (t1 / t0).ln();
         for stage in 0..stages {
             if timed && stage % BUDGET_CHECK_STAGES == 0 && self.gate.expired() {
@@ -441,28 +453,17 @@ impl Ledger<'_, '_> {
                         moves,
                         temperature,
                     )?
+                } else if sampler.is_due() {
+                    self.sampled_attempt(evaluator, &mut rng, &mut climb, best, moves, temperature)?
                 } else {
-                    until_sample -= 1;
-                    if until_sample == 0 {
-                        until_sample = period;
-                        self.sampled_attempt(
-                            evaluator,
-                            &mut rng,
-                            &mut climb,
-                            best,
-                            moves,
-                            temperature,
-                        )?
-                    } else {
-                        self.attempt::<E, false>(
-                            evaluator,
-                            &mut rng,
-                            &mut climb,
-                            best,
-                            moves,
-                            temperature,
-                        )?
-                    }
+                    self.attempt::<E, false>(
+                        evaluator,
+                        &mut rng,
+                        &mut climb,
+                        best,
+                        moves,
+                        temperature,
+                    )?
                 };
                 if settled {
                     break;
@@ -471,6 +472,50 @@ impl Ledger<'_, '_> {
             self.stages = stage + 1;
         }
         Ok(End::Completed)
+    }
+}
+
+/// どの試行を抜き取るか。試行を 1 つ引くたびに `is_due` を呼ぶ。
+trait Sampler {
+    /// この試行を抜き取るか。
+    fn is_due(&mut self) -> bool;
+}
+
+/// 抜き取らない。数えを持たず、`is_due` は常に偽で、呼び出しの分岐ごと消える。
+struct NoSampling;
+
+impl Sampler for NoSampling {
+    #[inline(always)]
+    fn is_due(&mut self) -> bool {
+        false
+    }
+}
+
+/// `period` 試行に 1 回、`period` 試行目・`2 * period` 試行目…を抜き取る。数えを 1 つ下げる。
+struct EveryNth {
+    period: u64,
+    left: u64,
+}
+
+impl EveryNth {
+    fn new(every: NonZeroU64) -> Self {
+        let period = every.get();
+        Self {
+            period,
+            left: period,
+        }
+    }
+}
+
+impl Sampler for EveryNth {
+    #[inline(always)]
+    fn is_due(&mut self) -> bool {
+        self.left -= 1;
+        if self.left == 0 {
+            self.left = self.period;
+            return true;
+        }
+        false
     }
 }
 
@@ -512,7 +557,8 @@ fn relative_difference(a: f64, b: f64) -> f64 {
 /// その試行を照合にかける。抜き取った試行では、その場で確定の状態を写して照合を作り、`try_move` から確定か
 /// 取り消しの後までを比べる (仕様の全構築は、抜き取り 1 回につき 2 回)。食い違いは [`Stop::Check`] で止める。
 /// 抜き取りは、乱数に触れず、試行と受理の列を変えない。同じ種なら、抜き取りの有無に依らず、同じ解になる。
-/// 抜き取りの数は [`Stats::sampling`] にある。抜き取りの照合は、一からの評価の後の口 (`full_evaluate`) を比べない。
+/// 抜き取りの数は [`Stats::sampling`] にある。抜き取った試行が確定して、一からの評価が走ったときは、その口
+/// (`full_evaluate`) も比べる (仕様の全構築は増えない)。
 ///
 /// 照合は、`try_move` の差分の値を、`Config::claim_tolerance` (既定は相対 `1e-9`・絶対 0) で仕様の値と比べる。
 /// 差分の値には、確定のたびに丸めのずれが溜まる (戻すのは `Config::resync_commits` 回の確定ごと)。正しい評価器でも、

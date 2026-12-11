@@ -74,7 +74,9 @@ pub struct Sampling {
     /// 抜き取って、照合にかけた試行の数。
     pub taken: u64,
     /// そのうち、全ての口が一致した試行の数。不一致か不明が出ると、焼きなましはそこで止まるので、
-    /// `taken` との差は 0 か 1 である (差が 1 なら、止めた試行)。
+    /// `taken` との差は 0 か 1 である。差が 1 なら、手を当てた後か、確定か取り消しの後の口が、不一致か不明を返した試行である。
+    /// 続く一からの評価の口が不一致のときは、差は 0 のままである。照合の前に止まった試行
+    /// (有限でない値・知らない手の種類) は、照合にかかっていないので、`taken` に入れない。
     pub matched: u64,
 }
 
@@ -90,9 +92,9 @@ pub struct Stats {
     pub full_evaluations: FullEvaluations,
     /// ずれを戻す直前の差分の値と、一からの値の、相対差の最大。
     pub max_drift: f64,
-    /// 照合 ([`Check`](crate::check::Check)) が、全ての口で一致と判定した試行の数。不一致か不明の試行と、
-    /// 照合の前に止まる有限でない値の試行は数えない。照合は Debug のビルドだけで回るので、
-    /// Release のビルドでは `None` である。
+    /// 全ての試行を照合 ([`Check`](crate::check::Check)) にかけたとき、全ての口で一致と判定した試行の数。
+    /// 不一致か不明の試行と、照合の前に止まる有限でない値の試行は数えない。全ての試行を照合にかけるのは
+    /// Debug のビルドだけで、Release のビルドでは `None` である (Release の抜き取りの数は `sampling` にある)。
     pub checked_trials: Option<u64>,
     /// 抜き取りの照合。Release のビルドで、[`Config::sample_every`](super::Config::sample_every) が有るときだけ `Some`。
     /// Debug のビルドは全ての試行を照合にかけるので `None` で、数は `checked_trials` にある。
@@ -141,7 +143,7 @@ impl fmt::Display for Stats {
             )?,
             (None, None) => writeln!(
                 f,
-                "照合で一致した試行 無し (照合は Debug のビルドだけで回る)"
+                "照合で一致した試行 無し (全ての試行の照合は Debug のビルドだけで回り、抜き取りの周期も無い)"
             )?,
         }
         writeln!(f, "手の種類ごと (引いた / 実行可能 / 受理):")?;
