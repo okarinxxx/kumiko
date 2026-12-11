@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod overflow;
+mod periodic;
 mod provenance;
 mod unsafe_check;
 mod workspace;
@@ -142,6 +143,7 @@ fn verify() -> bool {
 fn usage() -> ExitCode {
     eprintln!("使い方: cargo xtask verify");
     eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
+    eprintln!("        cargo xtask periodic [coverage|mutants|proofs|miri]");
     eprintln!(
         "        cargo xtask provenance record -p <パッケージ> [--manifest-path <Cargo.toml>]"
     );
@@ -157,6 +159,7 @@ fn main() -> ExitCode {
         ["unsafe-check", "--manifest-path", manifest] => {
             run_unsafe_check(Some(Path::new(manifest)))
         }
+        ["periodic", ref rest @ ..] => periodic::run(rest),
         ["provenance", ref rest @ ..] => match provenance::run(rest) {
             Some(passed) => passed,
             None => return usage(),

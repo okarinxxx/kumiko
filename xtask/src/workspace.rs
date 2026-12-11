@@ -56,7 +56,7 @@ pub fn load(cargo: &OsStr, manifest: Option<&Path>) -> Result<Loaded, String> {
     })
 }
 
-fn cargo_metadata(cargo: &OsStr, manifest: Option<&Path>) -> Result<Value, String> {
+pub fn cargo_metadata(cargo: &OsStr, manifest: Option<&Path>) -> Result<Value, String> {
     let mut command = Command::new(cargo);
     command.args(["metadata", "--format-version", "1", "--no-deps"]);
     if let Some(manifest) = manifest {
