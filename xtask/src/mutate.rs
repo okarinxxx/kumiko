@@ -1,6 +1,18 @@
 //! `cargo xtask mutate`: 手書きの評価器のソースへ変異を入れ、検査のテストが捕まえる割合を出す。
 //!
 //! 変異は 1 つの実行ファイルに埋め、環境変数 `KUMIKO_MUTANT` で 1 つだけ有効にする。
+//! 実行ファイルは、整数のあふれの検査つきのプロファイル `checked` で作る (ワークスペースの根の `Cargo.toml` に要る)。
+//!
+//! `xtask/src/periodic/mutants.rs` とは役割が違う。あちらは、基盤のクレートに外の道具 `cargo-mutants` を当てて、
+//! 既知の穴の表と比べる定期の検査である。この道具は、評価器のソースの変異を 1 つの実行ファイルに埋めて、
+//! 評価器の検査 (照合と乱歩) が落とす割合を出す。
+//!
+//! 出力 (`report.md`) の `- ソースのハッシュ:` の行は、走った時の評価器のクレートのフォルダのハッシュである。
+//! 来歴の記録 (`cargo xtask provenance record`) は、この行が今のソースと同じときだけ、出力から検出率を読む。
+//!
+//! 時間切れの走り直しの上限は、`--timeout-secs` を渡さないとき、走り直しの直前に単独で測った
+//! 変異なしの走りの時間の 10 倍 + 10 秒である (並列の上限と同じ決め方を、同じ条件の時間に当てる)。
+//! 渡したときは、渡した上限の 3 倍である。
 
 mod classify;
 mod embed;
@@ -14,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use kumiko_provenance::Source;
 use serde_json::Value;
 
 use crate::{cargo, workspace};
@@ -238,6 +251,40 @@ fn print_list(sites: &[Site]) {
     println!("合計 {} 個", sites.len());
 }
 
+/// 出力 (`ws/` と `report.md`) の既定の置き場。来歴の記録が、同じ場所の `report.md` を読む。
+pub fn default_out_dir(target_directory: &Path, package: &str) -> PathBuf {
+    target_directory.join("mutate").join(package)
+}
+
+/// 出力の報告のファイル名。
+pub const REPORT_FILE: &str = "report.md";
+
+/// 評価器のクレートのフォルダのソースのハッシュ。来歴の記録が使うのと同じ取り方である。
+fn source_hash(crate_dir: &Path) -> Result<String, String> {
+    Source::read(crate_dir)
+        .map(|source| source.hash)
+        .map_err(|e| format!("評価器のクレートのソースのハッシュを取れません: {e}"))
+}
+
+/// `copy` の直前と直後に、評価器のクレートのフォルダのハッシュを取る。違えば、写しがどのソースのものか言えないので止まる。
+/// 同じなら、そのハッシュを返す。報告に書くハッシュである。
+fn hash_across_copy(
+    crate_dir: &Path,
+    copy: impl FnOnce() -> Result<(), String>,
+) -> Result<String, String> {
+    let before = source_hash(crate_dir)?;
+    copy()?;
+    let after = source_hash(crate_dir)?;
+    if before == after {
+        Ok(before)
+    } else {
+        Err(format!(
+            "走りの準備の途中でソースが変わりました (ワークスペースを写す前のハッシュ {before}、写した後 {after})。\n\
+             どのソースで走ったか言えないので、止めます。ソースを変えずに、走らせ直してください"
+        ))
+    }
+}
+
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if fs::read(path).is_ok_and(|old| old == bytes) {
         return Ok(());
@@ -415,6 +462,38 @@ fn unstable_in_parallel(controls: &[(u32, run::Outcome)], jobs: usize) -> Option
     ))
 }
 
+/// 時間切れの走り直しの上限と、それを決めた単独の変異なしの走りの時間 (秒)。
+/// `--timeout-secs` を渡したときは、渡した上限の 3 倍 (測らない)。渡さないときは、並列の走りが終わった後の今、
+/// 変異なしの走りを単独で 1 回測り、その時間の 10 倍 + 10 秒にする。走り直しは単独で走るので、単独の時間で決める。
+fn rerun_limit(
+    fixed: bool,
+    timeout: Duration,
+    exe: &Path,
+    cwd: &Path,
+    control_limit: Duration,
+) -> Result<(Duration, Option<f64>), String> {
+    if fixed {
+        return Ok((timeout * run::FIXED_RERUN_FACTOR, None));
+    }
+    let solo = run::run_once(exe, cwd, 0, control_limit)?;
+    if solo.timed_out || !solo.exited_ok {
+        return Err(format!(
+            "並列の走りの後に、単独で測り直した変異なしの走りが通りません ({})。\n\
+             時間切れの走り直しの上限を決められないので、割合は出しません。\n検査の出力の末尾:\n{}",
+            if solo.timed_out {
+                "時間切れ"
+            } else {
+                "落ちたか異常終了"
+            },
+            tail(&solo.stdout, 30)
+        ));
+    }
+    Ok((
+        run::limit_from_control(solo.elapsed),
+        Some(solo.elapsed.as_secs_f64()),
+    ))
+}
+
 fn default_jobs() -> usize {
     std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
 }
@@ -531,7 +610,14 @@ fn execute(args: &[&str]) -> Result<bool, String> {
 
     let out_dir = match &args.out_dir {
         Some(dir) => std::path::absolute(dir).map_err(|e| e.to_string())?,
-        None => root.join("target").join("mutate").join(package_name),
+        None => default_out_dir(
+            Path::new(
+                metadata["target_directory"]
+                    .as_str()
+                    .ok_or("cargo metadata に target_directory がありません")?,
+            ),
+            package_name,
+        ),
     };
     let ws = out_dir.join("ws");
     let crate_root_text = fs::read_to_string(root.join(&crate_root))
@@ -553,7 +639,9 @@ fn execute(args: &[&str]) -> Result<bool, String> {
     if output.as_deref() == Some("") {
         return Err("--out-dir にワークスペースの根そのものは指定できません".to_string());
     }
-    copy_workspace(&root, &ws, &rewritten, output.as_deref())?;
+    let source_hash = hash_across_copy(&package_path, || {
+        copy_workspace(&root, &ws, &rewritten, output.as_deref())
+    })?;
 
     let sources = Sources {
         layout: &layout,
@@ -627,9 +715,9 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         ));
     }
 
-    let timeout = Duration::from_secs_f64(
-        args.timeout_secs
-            .unwrap_or(control.elapsed.as_secs_f64() * 10.0 + 10.0),
+    let timeout = args.timeout_secs.map_or_else(
+        || run::limit_from_control(control.elapsed),
+        Duration::from_secs_f64,
     );
     let ids: Vec<u32> = sites
         .iter()
@@ -656,7 +744,18 @@ fn execute(args: &[&str]) -> Result<bool, String> {
     if let Some(message) = unstable_in_parallel(&controls, jobs) {
         return Err(message);
     }
-    let rerun = run::rerun_doubtful(&exe, &package_ws, &mut results, timeout)?;
+    let rerun = if run::any_doubtful(&results) {
+        let (limit, solo_control_secs) = rerun_limit(
+            args.timeout_secs.is_some(),
+            timeout,
+            &exe,
+            &package_ws,
+            control_limit,
+        )?;
+        run::rerun_doubtful(&exe, &package_ws, &mut results, limit, solo_control_secs)?
+    } else {
+        run::Rerun::none()
+    };
 
     let mut verdicts: BTreeMap<u32, Verdict> = BTreeMap::new();
     for id in &excluded {
@@ -673,6 +772,7 @@ fn execute(args: &[&str]) -> Result<bool, String> {
     };
     let rendered = report::render(&report::Input {
         package: package_name,
+        source_hash: &source_hash,
         test_target: &decl.test,
         files: &file_counts,
         sites: &sites,
@@ -684,12 +784,12 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         timeout_secs: timeout.as_secs_f64(),
         rerun: &rerun,
     });
-    write_if_changed(&out_dir.join("report.md"), rendered.text.as_bytes())?;
+    write_if_changed(&out_dir.join(REPORT_FILE), rendered.text.as_bytes())?;
     print!("{}", rendered.text);
     println!(
         "\n(この報告: {})",
         out_dir
-            .join("report.md")
+            .join(REPORT_FILE)
             .display()
             .to_string()
             .replace('\\', "/")
@@ -746,6 +846,36 @@ mod tests {
         // 主の範囲が変異の外で、副の範囲だけが変異の中にあるときは、引けない。
         let outside = error_at(("src/b.rs", 0, 5), ("src/a.rs", 120, 130));
         assert_eq!(locate(&outside, &regions), None);
+    }
+
+    /// 写す間にソースが変わったら、どのソースで走ったか言えないので止まる。変わらなければ、今のハッシュを返す。
+    #[test]
+    fn a_source_that_changes_while_it_is_copied_stops_the_run() {
+        let dir = std::env::temp_dir().join(format!("kumiko-mutate-hash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        let now = Source::read(&dir).unwrap().hash;
+
+        let steady = hash_across_copy(&dir, || Ok(()));
+        assert_eq!(steady, Ok(now.clone()));
+
+        let changing = hash_across_copy(&dir, || {
+            fs::write(dir.join("src/lib.rs"), "pub fn f() { 1; }\n").map_err(|e| e.to_string())
+        });
+        let error = changing.unwrap_err();
+        let after = Source::read(&dir).unwrap().hash;
+        assert!(
+            error.contains("走りの準備の途中でソースが変わりました")
+                && error.contains(&now)
+                && error.contains(&after),
+            "{error}"
+        );
+
+        // 写す処理そのものが失敗したら、その誤りを返す。
+        let failed = hash_across_copy(&dir, || Err("写せません".to_string()));
+        assert_eq!(failed, Err("写せません".to_string()));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

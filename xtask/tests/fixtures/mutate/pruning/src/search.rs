@@ -27,3 +27,14 @@ pub fn fib(n: usize) -> u64 {
     }
     go(n, &mut vec![0; n + 1])
 }
+
+/// n 回、2 を足す。止まるのは `i` が増えるから (増えなくなると終わらない)。
+pub fn steps(n: u64) -> u64 {
+    let mut i = 0;
+    let mut total = 0;
+    while i < n {
+        total += 2;
+        i += 1;
+    }
+    total
+}

@@ -45,7 +45,14 @@ pub fn diagnostic(message: &Value) -> Diagnostic {
     }
 }
 
-/// `cargo test --release --no-run` で、検査のテストの実行ファイルを作る。
+/// 変異の実行ファイルを作るプロファイル。ワークスペースの根の `Cargo.toml` の `[profile.checked]`
+/// (Release を継ぎ、`overflow-checks = true`) で、`cargo xtask verify` の整数のあふれの段と同じである。
+///
+/// 検査のテストはあふれの検査つきでも走らせると決めてある。このビルドは、Release が捕まえる変異を全て捕まえ
+/// (値が同じか、あふれて panic する)、あふれて回り込み、同じ答えになる変異も捕まえる。
+pub const PROFILE: &str = "checked";
+
+/// `cargo test --profile checked --no-run` で、検査のテストの実行ファイルを作る。
 pub fn build(
     cargo: &OsStr,
     workspace: &Path,
@@ -53,7 +60,15 @@ pub fn build(
     test_target: &str,
 ) -> Result<Built, String> {
     let output = Command::new(cargo)
-        .args(["test", "--release", "--no-run", "-p", package, "--test"])
+        .args([
+            "test",
+            "--profile",
+            PROFILE,
+            "--no-run",
+            "-p",
+            package,
+            "--test",
+        ])
         .arg(test_target)
         .arg("--message-format=json")
         .current_dir(workspace)
@@ -88,10 +103,19 @@ pub fn build(
         (true, None) => Err(format!(
             "テスト {test_target} の実行ファイルが cargo の出力にありません"
         )),
-        (false, _) if errors.is_empty() => Err(format!(
-            "ビルドが失敗しました。cargo の出力:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        )),
+        (false, _) if errors.is_empty() => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let hint = if stderr.contains(PROFILE) {
+                format!(
+                    "\nワークスペースの根の Cargo.toml に、[profile.{PROFILE}] (inherits = \"release\"、overflow-checks = true) が要ります"
+                )
+            } else {
+                String::new()
+            };
+            Err(format!(
+                "ビルドが失敗しました。cargo の出力:\n{stderr}{hint}"
+            ))
+        }
         (false, _) => Ok(Built::Failed(errors)),
     }
 }
@@ -184,8 +208,16 @@ pub fn run_all(
     Ok(results)
 }
 
-/// 並列で時間切れか異常終了になった変異を、単独で走らせ直すときの、上限の倍率。
-const RERUN_FACTOR: u32 = 3;
+/// 変異 1 つの走りの上限は、変異なしの走りの時間の 10 倍 + 10 秒である。
+/// 並列の走りの上限には、並列の前に単独で測った変異なしの走りの時間を当てる。
+/// 単独の走り直しの上限には、走り直しの直前に単独で測り直した時間を当てる。同じ条件の時間に、同じ決め方を当てる。
+pub fn limit_from_control(control: Duration) -> Duration {
+    control * 10 + Duration::from_secs(10)
+}
+
+/// `--timeout-secs` を渡したときの、走り直しの上限の倍率 (並列の上限 × この倍率)。
+/// 渡した値は人の決めた上限なので、変異なしの走りの時間からは決めない。
+pub const FIXED_RERUN_FACTOR: u32 = 3;
 
 pub struct Rerun {
     /// 走らせ直した数。
@@ -193,6 +225,20 @@ pub struct Rerun {
     /// そのうち、時間切れでも異常終了でもなくなった数。
     pub resolved: usize,
     pub limit: Duration,
+    /// 上限を決めるために、走り直しの直前に単独で測った変異なしの走りの時間 (秒)。
+    /// `--timeout-secs` を渡したとき、走り直しが無いときは `None`。
+    pub solo_control_secs: Option<f64>,
+}
+
+impl Rerun {
+    pub const fn none() -> Self {
+        Self {
+            count: 0,
+            resolved: 0,
+            limit: Duration::ZERO,
+            solo_control_secs: None,
+        }
+    }
 }
 
 /// 変異の番号の並びに、変異なしの対照 (番号 0) を `count` 個、等間隔で混ぜる。
@@ -218,23 +264,31 @@ fn aborted(outcome: &Outcome) -> bool {
     !outcome.timed_out && !outcome.exited_ok && failed_tests(&outcome.stdout).is_empty()
 }
 
+/// 並列で時間切れか異常終了になった変異か。
+fn doubtful(outcome: &Outcome) -> bool {
+    outcome.timed_out || aborted(outcome)
+}
+
+/// 走り直す変異が 1 つでもあるか。
+pub fn any_doubtful(results: &[(u32, Outcome)]) -> bool {
+    results.iter().any(|(_, outcome)| doubtful(outcome))
+}
+
 /// 並列で時間切れか異常終了になった変異は、並列の競合や負荷のせいかもしれない。
-/// 並列が終わった後に、単独で、上限を 3 倍にして走らせ直す。結果は `results` の中で置き換える。
+/// 並列が終わった後に、単独で、上限 `limit` で走らせ直す。結果は `results` の中で置き換える。
 pub fn rerun_doubtful(
     exe: &Path,
     cwd: &Path,
     results: &mut [(u32, Outcome)],
-    timeout: Duration,
+    limit: Duration,
+    solo_control_secs: Option<f64>,
 ) -> Result<Rerun, String> {
     let mut rerun = Rerun {
-        count: 0,
-        resolved: 0,
-        limit: timeout * RERUN_FACTOR,
+        limit,
+        solo_control_secs,
+        ..Rerun::none()
     };
-    for (id, outcome) in results
-        .iter_mut()
-        .filter(|entry| entry.1.timed_out || aborted(&entry.1))
-    {
+    for (id, outcome) in results.iter_mut().filter(|entry| doubtful(&entry.1)) {
         eprintln!(
             "  変異 {id} は並列で{}。単独で上限 {:.1} 秒にして走らせ直します",
             if outcome.timed_out {
@@ -304,6 +358,16 @@ mod tests {
         assert_eq!(with_controls(&[1, 2], 4), [0, 0, 1, 0, 0, 2]);
         assert_eq!(with_controls(&[], 2), [0, 0]);
         assert_eq!(with_controls(&[7, 8], 0), [7, 8]);
+    }
+
+    /// 上限は、変異なしの走りの時間の 10 倍 + 10 秒。走り直しの上限は、これを単独の時間に当てたもの。
+    #[test]
+    fn the_limit_is_ten_times_the_control_plus_ten_seconds() {
+        assert_eq!(
+            limit_from_control(Duration::from_secs_f64(17.5)),
+            Duration::from_secs(185)
+        );
+        assert_eq!(limit_from_control(Duration::ZERO), Duration::from_secs(10));
     }
 
     #[test]

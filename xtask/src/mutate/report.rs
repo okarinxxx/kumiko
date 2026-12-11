@@ -30,6 +30,8 @@ pub struct FileTarget {
 
 pub struct Input<'a> {
     pub package: &'a str,
+    /// 走ったときの、評価器のクレートのフォルダのソースのハッシュ。来歴の記録が、この出力を使ってよいかを見るのに読む。
+    pub source_hash: &'a str,
     pub test_target: &'a str,
     pub files: &'a [FileTarget],
     pub sites: &'a [Site],
@@ -212,6 +214,7 @@ pub fn render(input: &Input<'_>) -> Rendered {
         "検査のテスト: {} (変異なしで {:.2} 秒、変異 1 つの上限 {:.1} 秒)\n",
         input.test_target, input.control_secs, input.timeout_secs
     );
+    let _ = writeln!(out, "- ソースのハッシュ: {}\n", input.source_hash);
     let _ = writeln!(out, "## 対象\n");
     let mut skipped = Skipped::default();
     for target in input.files {
@@ -333,6 +336,12 @@ pub fn render(input: &Input<'_>) -> Rendered {
             input.rerun.resolved,
             input.rerun.count - input.rerun.resolved
         );
+        if let Some(secs) = input.rerun.solo_control_secs {
+            let _ = writeln!(
+                out,
+                "- 走り直しの上限は、走り直しの直前に単独で測った変異なしの走り {secs:.2} 秒の 10 倍 + 10 秒"
+            );
+        }
     }
 
     let open_table = |out: &mut String, sites: &[&Site]| {
@@ -416,7 +425,7 @@ pub fn render(input: &Input<'_>) -> Rendered {
         let known: BTreeMap<Key, &Site> = input.sites.iter().map(|s| (key_of(s), s)).collect();
         for entry in stale {
             let why = match known.get(&entry.key).map(|s| (verdict(s), entry.class)) {
-                Some((Verdict::Detected(_), _)) => "今は検出された",
+                Some((Verdict::Detected(_) | Verdict::Aborted, _)) => "今は検出された",
                 Some((Verdict::Survived, Class::Diverges)) => {
                     "diverges は時間切れにだけ付けられる (今は生き残り)"
                 }
@@ -448,10 +457,162 @@ pub fn render(input: &Input<'_>) -> Rendered {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::super::operators;
     use super::*;
+
+    /// 変異の数が十分ある題材。
+    const MANY: &str = "pub fn f(a: i64, b: i64) -> i64 {\n    let mut s = 0;\n    if a < b {\n        s += a * 2;\n    } else {\n        s -= b + 3;\n    }\n    while s > 100 {\n        s -= 7;\n    }\n    s + 1\n}\n";
+
+    /// 書き手 (`render`) が出した報告を、来歴の記録の読み手 (`provenance::mutation::parse`) が読んだ数。
+    /// `assign` は、変異の順番ごとに、結果と分類を決める。
+    fn read_back(
+        source: &str,
+        assign: impl Fn(usize) -> (Verdict, Option<Class>),
+    ) -> (String, Result<kumiko_provenance::MutationSummary, String>) {
+        const HASH: &str = "0123456789abcdef";
+        let sites = sites(source);
+        let mut verdicts = BTreeMap::new();
+        let mut entries = Vec::new();
+        for (index, site) in sites.iter().enumerate() {
+            let (verdict, class) = assign(index);
+            if let Some(class) = class {
+                entries.push(Entry {
+                    key: key_of(site),
+                    class,
+                    reason: "試験の理由".to_string(),
+                });
+            }
+            verdicts.insert(site.id, verdict);
+        }
+        let rerun = Rerun::none();
+        let text = render(&Input {
+            package: "p",
+            source_hash: HASH,
+            test_target: "checks",
+            files: &[FileTarget {
+                file: "src/a.rs".to_string(),
+                mutations: sites.len(),
+                skipped: operators::collect(source).unwrap().1,
+            }],
+            sites: &sites,
+            verdicts: &verdicts,
+            entries: &entries,
+            classification: Some("c.toml"),
+            groups: &[],
+            control_secs: 0.0,
+            timeout_secs: 1.0,
+            rerun: &rerun,
+        })
+        .text;
+        let read = crate::provenance::mutation::parse(&text, HASH);
+        (text, read)
+    }
+
+    /// 分類のある報告。検出・生き残り・時間切れ・コンパイル不可・同値・「終わらない」と分類した時間切れが全て混ざる。
+    /// 数は、変異の順番ごとの割り当てから数える (書き手の数え方とは別に)。
+    #[test]
+    fn a_classified_report_is_read_back_with_the_same_counts() {
+        use kumiko_provenance::{Classes, MutationSummary};
+        let assign = |index: usize| match index {
+            0..=2 => (Verdict::Detected(vec!["g2_x".to_string()]), None),
+            3 => (Verdict::Aborted, None),
+            4 => (Verdict::CompileFail, None),
+            5 => (Verdict::Survived, Some(Class::Equivalent)),
+            6 => (Verdict::Survived, Some(Class::Missed)),
+            7 => (Verdict::Survived, Some(Class::Unreachable)),
+            8 => (Verdict::Survived, None),
+            // 生き残りには付けられない分類は、付かないものとして数える (未分類)。
+            9 => (Verdict::Survived, Some(Class::Diverges)),
+            10 => (Verdict::TimedOut, Some(Class::Diverges)),
+            11 => (Verdict::TimedOut, Some(Class::Equivalent)),
+            12 => (Verdict::TimedOut, None),
+            _ => (Verdict::Detected(vec!["g3_y".to_string()]), None),
+        };
+        let total = sites(MANY).len();
+        assert!(total > 13, "題材の変異が足りません: {total}");
+        let (text, read) = read_back(MANY, assign);
+        let summary = read.unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let plain_detected = (total - 13) + 3 + 1;
+        assert_eq!(
+            summary,
+            MutationSummary {
+                mutants: total as u64 - 1,
+                // テストが落ちたもの + 終わらなくなると分類した時間切れ 1 個。
+                detected: plain_detected as u64 + 1,
+                survived: 5,
+                // 時間切れ 3 個から、検出に数えた 1 個を引く。
+                timed_out: 2,
+                classes: Classes {
+                    equivalent: 2,
+                    never_ends: 1,
+                    unreachable: 1,
+                    missed: 1,
+                    unclassified: 3,
+                },
+            },
+            "{text}"
+        );
+        assert!(summary.is_provisional());
+        assert_eq!(summary.denominator(), total as u64 - 1 - 2);
+    }
+
+    /// 分類のない報告。生き残りと時間切れは全て未分類で、時間切れは検出に数えない。
+    #[test]
+    fn an_unclassified_report_is_read_back_with_timeouts_not_detected() {
+        let total = sites(MANY).len();
+        let (text, read) = read_back(MANY, |index| match index {
+            0 => (Verdict::Survived, None),
+            1 => (Verdict::TimedOut, None),
+            _ => (Verdict::Detected(vec!["g2_x".to_string()]), None),
+        });
+        let summary = read.unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!(summary.mutants, total as u64);
+        assert_eq!(summary.detected, total as u64 - 2, "{text}");
+        assert_eq!((summary.survived, summary.timed_out), (1, 1));
+        assert_eq!(summary.classes.unclassified, 2);
+        assert_eq!(summary.classes.never_ends, 0);
+    }
+
+    /// 異常終了 (落ちたテストの名前が取れない) も検出である。その変異に付いた分類は、「今は検出された」と古い分類に出る。
+    #[test]
+    fn a_classification_of_a_mutant_that_now_aborts_is_listed_as_detected() {
+        let (text, read) = read_back(MANY, |index| match index {
+            0 => (Verdict::Aborted, Some(Class::Equivalent)),
+            _ => (Verdict::Detected(vec!["g2_x".to_string()]), None),
+        });
+        assert!(read.is_ok(), "{text}");
+        assert!(text.contains("- 今は検出された: src/a.rs / "), "{text}");
+        assert!(!text.contains("その変異が今は無い"), "{text}");
+    }
+
+    /// コンパイルできた変異が 1 つも無い報告 (分母が 0) も読める。
+    #[test]
+    fn a_report_with_no_denominator_is_read_back() {
+        let (text, read) = read_back(MANY, |_| (Verdict::CompileFail, None));
+        let summary = read.unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!(
+            (summary.mutants, summary.detected, summary.survived),
+            (0, 0, 0)
+        );
+    }
+
+    /// 全てが同値の報告 (分母が 0) も読める。
+    #[test]
+    fn a_report_whose_survivors_are_all_equivalent_is_read_back() {
+        let (text, read) = read_back(MANY, |index| {
+            if index == 0 {
+                (Verdict::Survived, Some(Class::Equivalent))
+            } else {
+                (Verdict::CompileFail, None)
+            }
+        });
+        let summary = read.unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!(
+            (summary.mutants, summary.detected, summary.survived),
+            (1, 0, 1)
+        );
+        assert_eq!(summary.denominator(), 0);
+    }
 
     const BEFORE: &str = "pub fn f(x: i64) -> i64 {\n    let a = x * 1;\n    a + 1\n}\n";
     /// BEFORE の前に 1 行足しただけ。元の文は変えていない。
@@ -479,13 +640,10 @@ mod tests {
     fn report(source: &str, entries: &[Entry]) -> String {
         let sites = sites(source);
         let verdicts = sites.iter().map(|s| (s.id, Verdict::Survived)).collect();
-        let rerun = Rerun {
-            count: 0,
-            resolved: 0,
-            limit: Duration::ZERO,
-        };
+        let rerun = Rerun::none();
         render(&Input {
             package: "p",
+            source_hash: "0123456789abcdef",
             test_target: "checks",
             files: &[FileTarget {
                 file: "src/a.rs".to_string(),

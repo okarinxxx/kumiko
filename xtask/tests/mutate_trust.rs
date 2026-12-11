@@ -54,10 +54,10 @@ fn removing_a_pruning_condition_only_slows_the_search_and_is_not_counted_as_dete
     let run = pruning();
     let out = &run.stdout;
     assert!(run.success, "{out}");
-    // 31 個。検出 28 (うち異常終了 2)、時間切れ 3 (枝刈りを消す・同じ呼び出しを繰り返す・表を引かない)。
-    assert!(out.contains("| 合計 | 31 | 28 | 0 | 3 | 0 |"), "{out}");
+    // 41 個。検出 36 (うち異常終了 3)、時間切れ 5 (枝刈りを消す・表を引かない・`steps` のループが終わらない 3 つ)。
+    assert!(out.contains("| 合計 | 41 | 36 | 0 | 5 | 0 |"), "{out}");
     let timeouts = rows(out, "## 時間切れ (");
-    assert_eq!(timeouts.len(), 3, "{out}");
+    assert_eq!(timeouts.len(), 5, "{out}");
     let prune = timeouts
         .iter()
         .find(|row| row.contains("`if sum > target {…}` → `if false {…}`"))
@@ -65,7 +65,7 @@ fn removing_a_pruning_condition_only_slows_the_search_and_is_not_counted_as_dete
     // 分類が無いので、分類の欄は空で、率にも入らない。時間切れを検出に数えると 100.0% になる。
     assert!(prune.ends_with("|  |  |"), "{prune}");
     assert!(
-        out.contains("全体: 93.5% (29 / 31) (検出 28 + 終わらなくなると分類した時間切れ 1"),
+        out.contains("全体: 95.1% (39 / 41) (検出 36 + 終わらなくなると分類した時間切れ 3"),
         "{out}"
     );
     assert!(out.contains("未分類 1"), "{out}");
@@ -78,9 +78,10 @@ fn removing_a_pruning_condition_only_slows_the_search_and_is_not_counted_as_dete
 fn a_run_that_aborts_without_a_test_name_is_rerun_alone_and_counted_outside_the_name_table() {
     let out = &pruning().stdout;
     // fib の `n - 1` を `n + 1` にすると、再帰が止まらずスタックがあふれる。落ちたテストの名前は取れない。
-    assert!(out.contains("- 異常終了 2 個:"), "{out}");
+    // `count` の `i + 1` を `i + 0` にしても、あふれの検査つきのビルドでは、再帰が止まらずスタックがあふれる。
+    assert!(out.contains("- 異常終了 3 個:"), "{out}");
     assert!(
-        out.contains("並列で時間切れか異常終了になった 5 個を、単独で上限 1.5 秒にして走らせ直した。0 個は時間切れでも異常終了でもなくなり、残り 5 個は同じだった"),
+        out.contains("並列で時間切れか異常終了になった 8 個を、単独で上限 1.5 秒にして走らせ直した。0 個は時間切れでも異常終了でもなくなり、残り 8 個は同じだった"),
         "{out}"
     );
     let names: Vec<&str> = out
@@ -138,14 +139,14 @@ fn a_timeout_classified_as_diverges_is_counted_and_as_equivalent_leaves_the_deno
         class_of("`if memo[n] != 0 {…}` → `if false {…}`"),
         "equivalent"
     );
-    assert_eq!(class_of("`1→0`"), "diverges");
-    // 検出 28 + 発散 1 = 29。分母は 31 から同値 1 を引いた 30。
+    assert_eq!(class_of("`i += 1;` → `(削除)`"), "diverges");
+    // 検出 36 + 発散 3 = 39。分母は 41 から同値 1 を引いた 40。
     assert!(
-        out.contains("同値を除く: 96.7% (29 / 30) (同値 1 個を分母から外す)"),
+        out.contains("同値を除く: 97.5% (39 / 40) (同値 1 個を分母から外す)"),
         "{out}"
     );
     assert!(
-        out.contains("同値 1、終わらない 1、届かない 0、見逃し 0、未分類 1"),
+        out.contains("同値 1、終わらない 3、届かない 0、見逃し 0、未分類 1"),
         "{out}"
     );
 }

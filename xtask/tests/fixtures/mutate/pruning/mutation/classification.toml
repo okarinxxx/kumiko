@@ -1,11 +1,29 @@
 [[survivor]]
 file = "src/search.rs"
-function = "count::go"
-operator = "1→0"
-original = "go(v, i + 1, sum + v[i], target) + go(v, i + 1, sum, target)"
-nth = 2
+function = "steps"
+operator = "文の削除"
+original = "i += 1;"
+nth = 1
 class = "diverges"
-reason = "i が進まず、同じ呼び出しを繰り返して終わらない"
+reason = "i が増えなくなり、ループが終わらない"
+
+[[survivor]]
+file = "src/search.rs"
+function = "steps"
+operator = "<→>="
+original = "while i < n {…}"
+nth = 1
+class = "diverges"
+reason = "i が n 以上のあいだ回り続け、i が増えても n 未満に戻らず、終わらない"
+
+[[survivor]]
+file = "src/search.rs"
+function = "steps"
+operator = "1→0"
+original = "i += 1;"
+nth = 1
+class = "diverges"
+reason = "i が増えなくなり、ループが終わらない"
 
 [[survivor]]
 file = "src/search.rs"

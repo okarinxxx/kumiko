@@ -9,3 +9,8 @@ files = ["src/lib.rs"]
 test = "checks"
 
 [workspace]
+
+# 変異の道具が実行ファイルを作るプロファイル (本物のワークスペースの根と同じ形)。
+[profile.checked]
+inherits = "release"
+overflow-checks = true

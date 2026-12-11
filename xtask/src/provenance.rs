@@ -8,7 +8,7 @@
 //!   `#![forbid(unsafe_code)]` と `build.rs` があることを確かめる。ハッシュの対象は `crates/kumiko-provenance/src/hash.rs` の先頭、
 //!   記録が保証する範囲は `kumiko_provenance::Standing` の doc にある。合わなければ、どのファイルが変わったかを言って落ちる。
 
-mod mutation;
+pub(crate) mod mutation;
 
 use std::fmt;
 use std::fs;
@@ -318,11 +318,8 @@ fn try_record(package: &str, manifest: Option<&Path>) -> Result<(), String> {
 
     let walk_path = walk_result_path(&loaded.target_directory.join("tmp"), package);
     let walk = read_walk(&walk_path, &now);
-    let report_path = loaded
-        .target_directory
-        .join("mutate")
-        .join(package)
-        .join("report.md");
+    let report_path = crate::mutate::default_out_dir(&loaded.target_directory, package)
+        .join(crate::mutate::REPORT_FILE);
     let mutation = read_mutation(&report_path, &now);
 
     let record = Provenance {

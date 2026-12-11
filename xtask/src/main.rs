@@ -149,9 +149,7 @@ fn usage() -> ExitCode {
         "        cargo xtask provenance record -p <パッケージ> [--manifest-path <Cargo.toml>]"
     );
     eprintln!("        cargo xtask provenance check [--manifest-path <Cargo.toml>]");
-    eprintln!(
-        "        cargo xtask mutate -p <パッケージ> [--list] (詳しくは cargo xtask mutate)"
-    );
+    eprintln!("        cargo xtask mutate -p <パッケージ> [--list] (詳しくは cargo xtask mutate)");
     ExitCode::from(2)
 }
 

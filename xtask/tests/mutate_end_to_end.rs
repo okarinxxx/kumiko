@@ -78,24 +78,25 @@ fn detected_and_surviving_mutations_are_counted() {
     let run = basic();
     let out = &run.stdout;
     assert!(run.success, "{out}");
-    // 全体で 25 個。コンパイル不可 2、検出 17、時間切れ 3、生き残り 3。
+    // 全体で 25 個。コンパイル不可 2、検出 18、時間切れ 2、生き残り 3。
+    // あふれの検査つきのビルドなので、`while i > n` (u32 があふれるまで回る) は、積があふれて panic し、検出になる。
     // 時間切れのうち、終わらなくなると分類した 1 個だけを検出に数える。
     assert!(
         out.contains("合計: 変異 25 個 (コンパイル不可 2 個を除くと 23 個)"),
         "{out}"
     );
-    assert!(out.contains("| 合計 | 25 | 17 | 3 | 3 | 2 |"), "{out}");
+    assert!(out.contains("| 合計 | 25 | 18 | 3 | 2 | 2 |"), "{out}");
     assert!(
         out.contains("- src/calc.rs: 変異 21 個 (向けなかった範囲: `const fn` の本体 0 個、マクロの引数 0 個、"),
         "{out}"
     );
-    assert!(out.contains("全体: 78.3% (18 / 23)"), "{out}");
+    assert!(out.contains("全体: 82.6% (19 / 23)"), "{out}");
     assert!(
         out.contains("名前に `g2` を含むテストが捕まえた変異: 11 個"),
         "{out}"
     );
     assert!(
-        out.contains("名前に `g3` を含むテストが捕まえた変異: 6 個"),
+        out.contains("名前に `g3` を含むテストが捕まえた変異: 7 個"),
         "{out}"
     );
     assert!(out.contains("| `g2_fine` | 8 |"), "{out}");
@@ -141,7 +142,7 @@ fn a_timeout_is_listed_and_counted_only_when_classified_as_diverging() {
         .skip(4)
         .take_while(|l| l.starts_with('|'))
         .collect();
-    assert_eq!(rows.len(), 3, "{out}");
+    assert_eq!(rows.len(), 2, "{out}");
     // 終わらなくなると分類した行だけが、分類と理由を持つ。
     assert!(
         rows.iter()
@@ -150,12 +151,12 @@ fn a_timeout_is_listed_and_counted_only_when_classified_as_diverging() {
     );
     assert_eq!(rows.iter().filter(|r| r.contains("diverges")).count(), 1);
     assert!(
-        out.contains("検出 17 + 終わらなくなると分類した時間切れ 1"),
+        out.contains("検出 18 + 終わらなくなると分類した時間切れ 1"),
         "{out}"
     );
     assert!(
         out.contains(
-            "並列で時間切れか異常終了になった 3 個を、単独で上限 1.5 秒にして走らせ直した。0 個は時間切れでも異常終了でもなくなり、残り 3 個は同じだった"
+            "並列で時間切れか異常終了になった 2 個を、単独で上限 1.5 秒にして走らせ直した。0 個は時間切れでも異常終了でもなくなり、残り 2 個は同じだった"
         ),
         "{out}"
     );
@@ -165,11 +166,11 @@ fn a_timeout_is_listed_and_counted_only_when_classified_as_diverging() {
 fn equivalent_classification_leaves_the_denominator_and_stale_entries_are_listed() {
     let out = &basic().stdout;
     assert!(
-        out.contains("同値を除く: 81.8% (18 / 22) (同値 1 個を分母から外す)"),
+        out.contains("同値を除く: 86.4% (19 / 22) (同値 1 個を分母から外す)"),
         "{out}"
     );
     assert!(
-        out.contains("同値 1、終わらない 1、届かない 1、見逃し 0、未分類 3"),
+        out.contains("同値 1、終わらない 1、届かない 1、見逃し 0、未分類 2"),
         "{out}"
     );
     assert!(
@@ -191,11 +192,11 @@ fn equivalent_classification_leaves_the_denominator_and_stale_entries_are_listed
     assert!(
         template.starts_with(
             "[[survivor]]\nfile = \"src/calc.rs\"\nfunction = \"product_to\"\n\
-             operator = \"<=→>\"\noriginal = \"while i <= n {…}\"\nnth = 1\n"
+             operator = \"1→0\"\noriginal = \"i += 1;\"\nnth = 1\n"
         ),
         "{out}"
     );
-    assert_eq!(template.matches("[[survivor]]").count(), 3, "{out}");
+    assert_eq!(template.matches("[[survivor]]").count(), 2, "{out}");
 }
 
 #[test]
@@ -230,13 +231,13 @@ fn min_rate_decides_the_exit_code_by_the_rate_without_equivalents() {
         (output.status.success(), text(&output))
     };
     // basic() が先に走り終わってから、同じ出力先を使う。
-    // 時間切れを検出に数えていた数え方なら 90.9% で、85% を満たしてしまう。
+    // 時間切れを検出に数えていた数え方なら 90.9% で、90% を満たしてしまう。
     let (passed, stdout) = args("80%");
-    assert!(passed, "81.8% は 80% を満たす\n{stdout}");
-    let (passed, stdout) = args("0.85");
+    assert!(passed, "86.4% は 80% を満たす\n{stdout}");
+    let (passed, stdout) = args("0.9");
     assert!(!passed, "{stdout}");
     assert!(
-        stdout.contains("同値を除く検出率 81.8% が --min-rate 85.0% に届きません"),
+        stdout.contains("同値を除く検出率 86.4% が --min-rate 90.0% に届きません"),
         "{stdout}"
     );
 }
