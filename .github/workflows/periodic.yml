@@ -19,12 +19,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  periodic:
+  plan:
+    name: 変異の部分
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 30
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: rust-toolchain.toml の版を入れる
         run: rustup toolchain install
-      - name: 定期の検査
-        run: cargo xtask periodic
+      - name: 部分ごとの変異を数える
+        id: parts
+        run: cargo xtask periodic parts
+
+  checks:
+    name: カバレッジ・証明の対応・Miri
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: rust-toolchain.toml の版を入れる
+        run: rustup toolchain install
+      - name: 定期の検査 (変異のほか)
+        run: cargo xtask periodic coverage proofs miri
+
+  mutants:
+    name: 変異 (${{ matrix.part }})
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: rust-toolchain.toml の版を入れる
+        run: rustup toolchain install
+      - name: 変異
+        shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
+        run: cargo xtask periodic mutants --part $env:PART

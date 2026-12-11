@@ -144,7 +144,9 @@ fn verify() -> bool {
 fn usage() -> ExitCode {
     eprintln!("使い方: cargo xtask verify");
     eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
-    eprintln!("        cargo xtask periodic [coverage|mutants|proofs|miri]");
+    eprintln!("        cargo xtask periodic [coverage|mutants|proofs|miri]...");
+    eprintln!("        cargo xtask periodic mutants --part <部分>");
+    eprintln!("        cargo xtask periodic parts");
     eprintln!(
         "        cargo xtask provenance record -p <パッケージ> [--manifest-path <Cargo.toml>]"
     );
