@@ -86,3 +86,14 @@ trials = 121600
 cells = 107
 exclusions = 3
 minimum = 10
+
+[mutation]
+mutants = 925
+detected = 822
+survived = 100
+timed_out = 3
+equivalent = 41
+never_ends = 19
+unreachable = 5
+missed = 57
+unclassified = 0
