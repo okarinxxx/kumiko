@@ -47,6 +47,6 @@ pub use finding::{
     Site, SpecValues, TableDifference,
 };
 pub use requirement::{
-    Beside, Cell, EmptyReason, Exclusion, Requirement, Shortfall, Shortfalls, Table,
+    Beside, Cell, EmptyReason, Exclusion, Pass, Requirement, Shortfall, Shortfalls, Table,
 };
 pub use walk::{Walk, Walked};

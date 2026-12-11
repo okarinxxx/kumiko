@@ -10,3 +10,6 @@ kind = "evaluator"
 
 [dependencies]
 kumiko = { path = "../../crates/kumiko" }
+
+[build-dependencies]
+kumiko-provenance = { path = "../../crates/kumiko-provenance" }

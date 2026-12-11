@@ -9,11 +9,13 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::thread;
 
-use kumiko::check::{Cell, Coverage, CoverageSet, Exclusion, Requirement, Shortfall, Walk};
+use kumiko::check::{Cell, Coverage, CoverageSet, Exclusion, Pass, Requirement, Shortfall, Walk};
 use kumiko::name;
+use kumiko::provenance::{WalkResult, WalkSummary, walk_result_path};
 use nested_partition::NestedPartition;
 use nested_partition::instance::{self, Instance, data_path};
 use nested_partition::model;
@@ -150,9 +152,23 @@ fn g3_the_coverage_data_together_satisfy_the_requirement() {
         eprintln!("Debug は試行の数が少ないので、合格の判定は Release で行う");
         return;
     }
-    if let Err(shortfalls) = requirement.judge(total) {
-        panic!("{}\n{shortfalls}", requirement.table(total));
-    }
+    let pass = requirement
+        .judged(total)
+        .unwrap_or_else(|shortfalls| panic!("{}\n{shortfalls}", requirement.table(total)));
+    record_walk(&pass);
+}
+
+/// 合格したときの数を、来歴の記録の入力として書き出す (`cargo xtask provenance record` が読む)。
+/// このテストの実行ファイルがビルドされた時の、
+/// 評価器のクレートのソースのハッシュを一緒に書く (`record` は、今のソースと同じハッシュのものだけを使う)。
+fn record_walk(pass: &Pass) {
+    let result = WalkResult {
+        source_hash: env!("KUMIKO_SOURCE_HASH").to_owned(),
+        walk: WalkSummary::from(pass),
+    };
+    let path = walk_result_path(Path::new(env!("CARGO_TARGET_TMPDIR")), "nested-partition");
+    fs::create_dir_all(path.parent().expect("親がある")).expect("書き出す場所を作れる");
+    fs::write(&path, result.to_text()).expect("乱歩の結果を書ける");
 }
 
 /// 生成器のままの構成だけでは、網羅が足りないと落ちる。名指しされる制約は宣言の順に 12 本ある。
