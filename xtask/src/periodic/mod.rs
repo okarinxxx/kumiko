@@ -219,6 +219,7 @@ fn run_coverage(context: &Context) -> Result<Outcome, String> {
         fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     }
     let _ = fs::remove_file(&lcov_path);
+    remove_stale_coverage_build(&context.root)?;
 
     let mut command = tools::command(&context.root, &tools::LLVM_COV);
     command
@@ -262,6 +263,18 @@ fn run_coverage(context: &Context) -> Result<Outcome, String> {
     let findings = coverage::findings(&report, held);
     print_findings(&findings);
     Ok(coverage::outcome(&report, &findings))
+}
+
+fn remove_stale_coverage_build(root: &Path) -> Result<(), String> {
+    let build = root.join(coverage::BUILD_DIR);
+    match fs::remove_dir_all(&build) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!(
+            "{} を消せません: {e}。前の実行のテストの実行ファイルが残ると、消えたテストの分が通らない関数として数えられます",
+            build.display()
+        )),
+    }
 }
 
 fn run_mutants(context: &Context) -> Result<Outcome, String> {
@@ -409,6 +422,20 @@ fn run_miri(context: &Context) -> Result<Outcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_coverage_build_of_an_earlier_run_is_removed_and_a_missing_one_is_fine() {
+        let root = std::env::temp_dir().join(format!("kumiko-periodic-{}", std::process::id()));
+        let leftover = root.join(coverage::BUILD_DIR).join("debug/deps");
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("removed_test-0123.exe"), b"stale").unwrap();
+
+        assert_eq!(remove_stale_coverage_build(&root), Ok(()));
+        assert!(!root.join(coverage::BUILD_DIR).exists());
+        assert_eq!(remove_stale_coverage_build(&root), Ok(()));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     fn record() -> Record {
         Record {

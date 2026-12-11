@@ -6,6 +6,7 @@ use super::known_holes::{Counts, HoleFinding, HoleKind, compare};
 use crate::unsafe_check::{row, table};
 
 pub const LCOV_PATH: &str = "target/periodic/coverage.lcov";
+pub const BUILD_DIR: &str = "target/llvm-cov-target";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LcovFunctionTotals {
