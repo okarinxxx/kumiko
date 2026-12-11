@@ -1,12 +1,9 @@
 //! 題材 (4 段の入れ子の分割) のモデル定義のログと解の報告が、R2・R3・R4・R5・R7・R8 を満たすこと。
-//! 題材は読むだけである。見本 (`tests/data/log/`) とはバイト列で照らす。
+//! 題材は読むだけである。見本 (`data/log/`) とはバイト列で照らす。
 //!
-//! 見本を書き直すときは、`KUMIKO_BLESS=1 cargo test -p kumiko --test log_nested_partition` を走らせる。
+//! 見本を書き直すときは、`KUMIKO_BLESS=1 cargo test -p nested-partition --test model_log` を走らせる。
 
-mod nested_partition {
-    pub mod instance;
-    pub mod model;
-}
+#![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -105,7 +102,7 @@ fn starts_with_name(line: &str, name: &str) -> bool {
 
 fn sample_path(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/log")
+        .join("data/log")
         .join(file)
 }
 
@@ -151,12 +148,12 @@ fn assert_sample(file: &str, actual: &str) {
         return;
     }
     let hint = if expected.contains('\r') {
-        "\n見本に CR がある。tests/data/log/.gitattributes の `*.txt -text` が効いているか確かめる"
+        "\n見本に CR がある。data/log/.gitattributes の `*.txt -text` が効いているか確かめる"
     } else {
         ""
     };
     panic!(
-        "{file} が見本と違う\n{}{hint}\n見本を直すなら KUMIKO_BLESS=1 cargo test -p kumiko --test log_nested_partition",
+        "{file} が見本と違う\n{}{hint}\n見本を直すなら KUMIKO_BLESS=1 cargo test -p nested-partition --test model_log",
         first_difference(&expected, actual)
     );
 }
@@ -381,8 +378,12 @@ fn every_move_has_a_line_with_its_decision_and_movable_elements() {
         "{lines:?}"
     );
     assert!(
+        lines.contains(&"slab_dissolve: 書く決定変数 usps_of_slabs (動かせる要素: 全ての USP)"),
+        "{lines:?}"
+    );
+    assert!(
         lines.contains(
-            &"slab_dissolve: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)"
+            &"slab_insert: 書く決定変数 usps_of_slabs (動かせる要素: usp_live[USP] が真の USP)"
         ),
         "{lines:?}"
     );

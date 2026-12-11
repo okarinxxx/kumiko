@@ -6,12 +6,13 @@ mod solve_model;
 
 use std::time::Duration;
 
+use kumiko::check::{Cause, Detail};
 use kumiko::search::{Config, End, Evaluator, Rng, Trial, anneal};
 use kumiko::solve::{Budget, Gate, Verdict, solve};
 use kumiko::spec::{Assignment, AssignmentError};
 use search_model::{
     Fault, JOBS, LOAD, MACHINES, Model, START, Shop, assignment, brute_force_optimum, config,
-    model, recheck, spec_objective,
+    model, recheck, spec_objective, stopped_by_check,
 };
 
 fn construct(gate: &mut Gate<'_>, model: &Model) -> [usize; JOBS] {
@@ -300,6 +301,18 @@ fn an_improvement_found_by_the_periodic_full_evaluation_is_submitted_to_the_gate
     let outcome = solve(&model.spec, Budget::unlimited(), |gate| {
         anneal(gate, &mut evaluator, &every_commit)
     });
+    if cfg!(debug_assertions) {
+        // 差分の値だけが高い評価器は、照合が最初の実行可能な試行で止める。
+        let finding = stopped_by_check(&outcome);
+        assert!(
+            matches!(
+                &finding.detail,
+                Detail::Mismatch(Cause::Objective { evaluator, spec, .. }) if *evaluator > spec.objective
+            ),
+            "{finding}"
+        );
+        return;
+    }
     let stats = &outcome.report().stats;
     assert_eq!(outcome.report().end, End::Completed, "{}", outcome.report());
     assert!(stats.full_evaluations.periodic > 0);

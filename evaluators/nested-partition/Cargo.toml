@@ -1,0 +1,12 @@
+[package]
+name = "nested-partition"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.kumiko]
+kind = "evaluator"
+
+[dependencies]
+kumiko = { path = "../../crates/kumiko" }
