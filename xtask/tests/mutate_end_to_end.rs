@@ -304,3 +304,35 @@ fn a_package_without_a_declaration_is_told_what_to_write() {
     assert!(stdout.contains("files = ["), "{stdout}");
     assert!(stdout.contains("test = \"checks\""), "{stdout}");
 }
+
+/// 報告をファイルに書けなくても、報告は画面に出る (数時間の走りの結果を、書き込みの失敗で捨てない)。
+#[test]
+fn a_report_that_cannot_be_written_is_still_printed() {
+    let out = out_dir("unwritable-report");
+    let _ = fs::remove_dir_all(&out);
+    // 報告のファイルの場所に、フォルダがある。
+    fs::create_dir_all(out.join("report.md")).unwrap();
+    let manifest = fixture("basic").join("Cargo.toml");
+    let output = tool(&[
+        "-p",
+        "basic",
+        "--manifest-path",
+        manifest.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+        "--timeout-secs",
+        "0.5",
+    ]);
+    let stdout = text(&output);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stdout.contains("## 検出率"), "{stdout}");
+    assert!(stdout.contains("同値を除く: 86.4% (19 / 22)"), "{stdout}");
+    assert!(
+        stdout.contains("報告をファイルに書けませんでした。上の報告が、この走りの結果の全てです。"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.find("## 検出率") < stdout.find("報告をファイルに書けませんでした"),
+        "報告が、書けなかった知らせより先に出る\n{stdout}"
+    );
+}

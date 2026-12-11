@@ -265,7 +265,7 @@ fn aborted(outcome: &Outcome) -> bool {
 }
 
 /// 並列で時間切れか異常終了になった変異か。
-fn doubtful(outcome: &Outcome) -> bool {
+pub fn doubtful(outcome: &Outcome) -> bool {
     outcome.timed_out || aborted(outcome)
 }
 

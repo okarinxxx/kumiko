@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::classify::{self, Class, Entry, Key};
 use super::operators::Skipped;
-use super::run::Rerun;
+use super::run::{FIXED_RERUN_FACTOR, Rerun};
 use super::{Site, Verdict};
 
 const CATEGORY_ORDER: [&str; 9] = [
@@ -156,6 +156,111 @@ impl Counts {
             self.compile_fail.to_string(),
         ]
     }
+}
+
+/// 時間切れの節の見出し。単独で走らせ直した上限の秒数と、その決め方を書く。
+/// 上限は、`--timeout-secs` を渡さないとき、走り直しの直前に単独で測った変異なしの走りの 10 倍 + 10 秒で、
+/// 渡したとき (測らない) は、渡した上限の `FIXED_RERUN_FACTOR` 倍である。倍率は、その決め方のときだけ書く。
+fn timeout_heading(rerun: &Rerun) -> String {
+    let counted = "検出には数えない。終わらなくなる変異は diverges と分類すると数える";
+    if rerun.count == 0 {
+        return format!("時間切れ (単独で走らせ直していない。{counted})");
+    }
+    let limit = rerun.limit.as_secs_f64();
+    let basis = match rerun.solo_control_secs {
+        Some(secs) => format!("単独の変異なしの走り {secs:.2} 秒の 10 倍 + 10 秒"),
+        None => format!(
+            "`--timeout-secs` で渡した上限 {:.1} 秒の {FIXED_RERUN_FACTOR} 倍",
+            limit / f64::from(FIXED_RERUN_FACTOR)
+        ),
+    };
+    format!(
+        "時間切れ (単独で走らせ直しても、上限 {limit:.1} 秒 ({basis}) で終わらなかった。{counted})"
+    )
+}
+
+/// 走りが途中で止まったときの、変異ごとの結果の入力。
+pub struct PartialInput<'a> {
+    pub package: &'a str,
+    pub test_target: &'a str,
+    pub sites: &'a [Site],
+    /// 変異の番号ごとの結果。`None` は、並列で時間切れか異常終了になり、単独の走り直しが済んでいないもの (未確定)。
+    pub outcomes: &'a BTreeMap<u32, Option<Verdict>>,
+    /// 止まった理由。
+    pub reason: &'a str,
+}
+
+/// 走りが途中で止まったときの、そこまでの変異ごとの結果。率は出さない。
+///
+/// `- ソースのハッシュ:` の行と、率の行 (`- 合計:`・`- 同値を除く:`・`- 生き残り`) は書かない。
+/// 来歴の記録の読み手 (`provenance::mutation::parse`) は、これらの行を読めないので、この形の報告を採らない。
+pub fn render_partial(input: &PartialInput<'_>) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "# 変異の結果 (途中で止まった走り): {}\n",
+        input.package
+    );
+    let _ = writeln!(
+        out,
+        "走りが途中で止まったので、率は出さない。この報告は、来歴の記録に使えない。\n"
+    );
+    let _ = writeln!(out, "止まった理由:\n\n{}\n", input.reason);
+    let _ = writeln!(out, "検査のテスト: {}\n", input.test_target);
+    let (mut detected, mut survived, mut undecided, mut compile_fail, mut missing) =
+        (0, 0, 0, 0, 0);
+    let mut rows = Vec::new();
+    for site in input.sites {
+        let result = match input.outcomes.get(&site.id) {
+            None => {
+                missing += 1;
+                "結果なし".to_string()
+            }
+            Some(None) => {
+                undecided += 1;
+                "未確定 (並列で時間切れか異常終了。単独の走り直しが済んでいない)".to_string()
+            }
+            Some(Some(Verdict::Detected(names))) => {
+                detected += 1;
+                format!("検出 ({})", names.join(", "))
+            }
+            Some(Some(Verdict::Aborted)) => {
+                detected += 1;
+                "検出 (異常終了)".to_string()
+            }
+            Some(Some(Verdict::Survived)) => {
+                survived += 1;
+                "生き残り".to_string()
+            }
+            Some(Some(Verdict::TimedOut)) => {
+                undecided += 1;
+                "時間切れ".to_string()
+            }
+            Some(Some(Verdict::CompileFail)) => {
+                compile_fail += 1;
+                "コンパイル不可".to_string()
+            }
+        };
+        rows.push(vec![
+            site.id.to_string(),
+            place(site),
+            code(&site.mutation.function),
+            code(&site.mutation.label),
+            change(site),
+            cell(&result),
+        ]);
+    }
+    let _ = writeln!(
+        out,
+        "変異 {} 個の、ここまでの結果: 検出 {detected} 個、生き残り {survived} 個、未確定 {undecided} 個、コンパイル不可 {compile_fail} 個、結果なし {missing} 個。\n",
+        input.sites.len()
+    );
+    table(
+        &mut out,
+        &["番号", "位置", "囲む関数", "演算子", "元 → 変異", "結果"],
+        &rows,
+    );
+    out
 }
 
 pub fn render(input: &Input<'_>) -> Rendered {
@@ -383,11 +488,7 @@ pub fn render(input: &Input<'_>) -> Rendered {
         open_table(&mut out, &survivors);
     }
     if !timeouts.is_empty() {
-        let _ = writeln!(
-            out,
-            "\n## 時間切れ (単独で上限を 3 倍にしても終わらなかった。検出には数えない。\
-             終わらなくなる変異は diverges と分類すると数える)\n"
-        );
+        let _ = writeln!(out, "\n## {}\n", timeout_heading(input.rerun));
         open_table(&mut out, &timeouts);
     }
     let compile_failures: Vec<&Site> = input
@@ -469,6 +570,15 @@ mod tests {
         source: &str,
         assign: impl Fn(usize) -> (Verdict, Option<Class>),
     ) -> (String, Result<kumiko_provenance::MutationSummary, String>) {
+        read_back_after(source, &Rerun::none(), assign)
+    }
+
+    /// [`read_back`] の、走り直しがあった走り。
+    fn read_back_after(
+        source: &str,
+        rerun: &Rerun,
+        assign: impl Fn(usize) -> (Verdict, Option<Class>),
+    ) -> (String, Result<kumiko_provenance::MutationSummary, String>) {
         const HASH: &str = "0123456789abcdef";
         let sites = sites(source);
         let mut verdicts = BTreeMap::new();
@@ -484,7 +594,6 @@ mod tests {
             }
             verdicts.insert(site.id, verdict);
         }
-        let rerun = Rerun::none();
         let text = render(&Input {
             package: "p",
             source_hash: HASH,
@@ -501,7 +610,7 @@ mod tests {
             groups: &[],
             control_secs: 0.0,
             timeout_secs: 1.0,
-            rerun: &rerun,
+            rerun,
         })
         .text;
         let read = crate::provenance::mutation::parse(&text, HASH);
@@ -554,6 +663,141 @@ mod tests {
         );
         assert!(summary.is_provisional());
         assert_eq!(summary.denominator(), total as u64 - 1 - 2);
+    }
+
+    fn rerun(count: usize, secs: Option<f64>, limit: f64) -> Rerun {
+        Rerun {
+            count,
+            resolved: 1,
+            limit: std::time::Duration::from_secs_f64(limit),
+            solo_control_secs: secs,
+        }
+    }
+
+    /// 走り直しの行と、時間切れの節の見出しを含む報告を、読み手が同じ数で読む。
+    #[test]
+    fn a_report_with_the_rerun_lines_is_read_back_with_the_same_counts() {
+        use kumiko_provenance::MutationSummary;
+        let total = sites(MANY).len();
+        let assign = |index: usize| match index {
+            0 => (Verdict::Survived, None),
+            1 | 2 => (Verdict::TimedOut, None),
+            _ => (Verdict::Detected(vec!["g2_x".to_string()]), None),
+        };
+        for rerun in [rerun(3, Some(17.5), 185.0), rerun(3, None, 180.0)] {
+            let (text, read) = read_back_after(MANY, &rerun, assign);
+            assert!(
+                text.contains("- 並列で時間切れか異常終了になった 3 個を、単独で上限"),
+                "{text}"
+            );
+            let summary = read.unwrap_or_else(|e| panic!("{e}\n{text}"));
+            assert_eq!(
+                summary,
+                MutationSummary {
+                    mutants: total as u64,
+                    detected: total as u64 - 3,
+                    survived: 1,
+                    timed_out: 2,
+                    classes: kumiko_provenance::Classes {
+                        equivalent: 0,
+                        never_ends: 0,
+                        unreachable: 0,
+                        missed: 0,
+                        unclassified: 3,
+                    },
+                },
+                "{text}"
+            );
+        }
+    }
+
+    fn heading_of(text: &str) -> &str {
+        text.lines()
+            .find(|line| line.starts_with("## 時間切れ ("))
+            .unwrap_or_else(|| panic!("時間切れの見出しが無い\n{text}"))
+    }
+
+    /// 見出しは、実際に使った走り直しの上限の秒数と決め方を書く。単独で測った 10 倍 + 10 秒のときに「3 倍」と書かない。
+    #[test]
+    fn the_timeout_heading_says_the_limit_that_was_really_used_and_how_it_was_decided() {
+        let assign = |index: usize| match index {
+            0 => (Verdict::TimedOut, None),
+            _ => (Verdict::Detected(vec!["g2_x".to_string()]), None),
+        };
+        let (text, _) = read_back_after(MANY, &rerun(1, Some(17.5), 185.0), assign);
+        let heading = heading_of(&text);
+        assert!(
+            heading.contains(
+                "上限 185.0 秒 (単独の変異なしの走り 17.50 秒の 10 倍 + 10 秒) で終わらなかった"
+            ),
+            "{heading}"
+        );
+        assert!(!heading.contains("3 倍"), "{heading}");
+
+        // `--timeout-secs 60` を渡したときは、渡した上限の 3 倍が実際の上限である。
+        let (text, _) = read_back_after(MANY, &rerun(1, None, 180.0), assign);
+        let heading = heading_of(&text);
+        assert!(
+            heading.contains(
+                "上限 180.0 秒 (`--timeout-secs` で渡した上限 60.0 秒の 3 倍) で終わらなかった"
+            ),
+            "{heading}"
+        );
+    }
+
+    /// 走りが途中で止まったときの報告は、率を出さず、先頭に理由を書き、読み手が採らない。
+    #[test]
+    fn a_partial_report_gives_no_rate_and_is_refused_by_the_reader() {
+        let sites = sites(MANY);
+        let mut outcomes = BTreeMap::new();
+        for (index, site) in sites.iter().enumerate() {
+            let result = match index {
+                0 => Some(Verdict::Survived),
+                1 => None,
+                2 => Some(Verdict::CompileFail),
+                _ => Some(Verdict::Detected(vec!["g2_x".to_string()])),
+            };
+            outcomes.insert(site.id, result);
+        }
+        let text = render_partial(&PartialInput {
+            package: "p",
+            test_target: "checks",
+            sites: &sites,
+            outcomes: &outcomes,
+            reason: "単独で測り直した変異なしの走りが通りません",
+        });
+        let first_lines: Vec<&str> = text.lines().take(5).collect();
+        assert!(
+            first_lines
+                .iter()
+                .any(|line| line.contains("走りが途中で止まったので、率は出さない")),
+            "{text}"
+        );
+        assert!(
+            text.contains("単独で測り直した変異なしの走りが通りません"),
+            "{text}"
+        );
+        for forbidden in [
+            "- ソースのハッシュ:",
+            "- 合計:",
+            "- 同値を除く:",
+            "- 生き残り",
+            "## 検出率",
+        ] {
+            assert!(
+                !text.lines().any(|line| line.starts_with(forbidden)),
+                "{forbidden}\n{text}"
+            );
+        }
+        assert!(text.contains("未確定 1 個"), "{text}");
+        let error = crate::provenance::mutation::parse(&text, "0123456789abcdef").unwrap_err();
+        assert!(
+            error.contains("ソースのハッシュ") && error.contains("使いません"),
+            "{error}"
+        );
+        // ハッシュの行だけを足しても、率の行が無いので読めない。
+        let with_hash = text.replacen("\n", "\n- ソースのハッシュ: 0123456789abcdef\n", 1);
+        assert!(crate::provenance::mutation::parse(&with_hash, "0123456789abcdef").is_err());
     }
 
     /// 分類のない報告。生き残りと時間切れは全て未分類で、時間切れは検出に数えない。

@@ -12,7 +12,11 @@
 //!
 //! 時間切れの走り直しの上限は、`--timeout-secs` を渡さないとき、走り直しの直前に単独で測った
 //! 変異なしの走りの時間の 10 倍 + 10 秒である (並列の上限と同じ決め方を、同じ条件の時間に当てる)。
-//! 渡したときは、渡した上限の 3 倍である。
+//! 渡したときは、渡した上限の 3 倍である。報告の「時間切れ」の見出しは、実際に使った上限の秒数と決め方を書く。
+//!
+//! 並列の走りの後で止まったとき (走り直しの上限を測る単独の走りが通らない、走り直しでプロセスを起こせない) は、
+//! そこまでの変異ごとの結果を `report.partial.md` に残す。率は出さず、`- ソースのハッシュ:` の行も書かない
+//! (来歴の記録は、この形の報告を採らない)。完走した報告 (`report.md`) は、これで上書きしない。
 
 mod classify;
 mod embed;
@@ -46,7 +50,7 @@ pub enum Verdict {
     /// 単独で走らせ直しても同じだった。検出に数える。
     Aborted,
     Survived,
-    /// 並列でも、単独で上限を 3 倍にしても終わらなかった。検出に数えない。
+    /// 並列でも、単独で走らせ直しても終わらなかった。走り直しの上限の秒数と決め方は、報告の見出しに書く。検出に数えない。
     /// 分類が `diverges` (終わらなくなる) のときだけ数える。
     TimedOut,
     CompileFail,
@@ -207,6 +211,29 @@ fn normalize(text: &str) -> String {
         .replace("\r\n", "\n")
 }
 
+/// `cargo metadata` の出力の中の、パッケージ `name`。
+fn package_json<'a>(metadata: &'a Value, name: &str) -> Result<&'a Value, String> {
+    metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["name"].as_str() == Some(name))
+        .ok_or_else(|| format!("パッケージ {name} がワークスペースにありません"))
+}
+
+/// ワークスペースの根と、パッケージ `name` のフォルダ。
+fn locate_package(metadata: &Value, name: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = PathBuf::from(
+        metadata["workspace_root"]
+            .as_str()
+            .ok_or("cargo metadata に workspace_root がありません")?,
+    );
+    let package = package_json(metadata, name)?;
+    let manifest = Path::new(package["manifest_path"].as_str().unwrap_or_default());
+    let package_path = manifest.parent().unwrap_or(&root).to_path_buf();
+    Ok((root, package_path))
+}
+
 fn join_rel(dir: &str, file: &str) -> String {
     if dir.is_empty() {
         file.to_string()
@@ -259,6 +286,9 @@ pub fn default_out_dir(target_directory: &Path, package: &str) -> PathBuf {
 /// 出力の報告のファイル名。
 pub const REPORT_FILE: &str = "report.md";
 
+/// 走りが途中で止まったときの、そこまでの結果のファイル名。完走した報告 (`report.md`) と分ける。
+pub const PARTIAL_REPORT_FILE: &str = "report.partial.md";
+
 /// 評価器のクレートのフォルダのソースのハッシュ。来歴の記録が使うのと同じ取り方である。
 fn source_hash(crate_dir: &Path) -> Result<String, String> {
     Source::read(crate_dir)
@@ -266,20 +296,20 @@ fn source_hash(crate_dir: &Path) -> Result<String, String> {
         .map_err(|e| format!("評価器のクレートのソースのハッシュを取れません: {e}"))
 }
 
-/// `copy` の直前と直後に、評価器のクレートのフォルダのハッシュを取る。違えば、写しがどのソースのものか言えないので止まる。
-/// 同じなら、そのハッシュを返す。報告に書くハッシュである。
+/// `before` (ソースのどのファイルを読むよりも前に取ったハッシュ) と、`copy` の直後のハッシュを比べる。
+/// 違えば、読んだ本文も写しも、どのソースのものか言えないので止まる。同じなら、そのハッシュを返す。報告に書くハッシュである。
 fn hash_across_copy(
     crate_dir: &Path,
+    before: String,
     copy: impl FnOnce() -> Result<(), String>,
 ) -> Result<String, String> {
-    let before = source_hash(crate_dir)?;
     copy()?;
     let after = source_hash(crate_dir)?;
     if before == after {
         Ok(before)
     } else {
         Err(format!(
-            "走りの準備の途中でソースが変わりました (ワークスペースを写す前のハッシュ {before}、写した後 {after})。\n\
+            "走りの準備の途中でソースが変わりました (ソースを読む前のハッシュ {before}、写した後 {after})。\n\
              どのソースで走ったか言えないので、止めます。ソースを変えずに、走らせ直してください"
         ))
     }
@@ -494,6 +524,44 @@ fn rerun_limit(
     ))
 }
 
+/// 並列の走りの後で止まるとき、そこまでの変異ごとの結果を `report.partial.md` に残す。止まる理由に、残した場所を足して返す。
+/// 残すのは変異ごとの結果だけで、率は出さない。単独の走り直しが済んでいない時間切れ・異常終了は、未確定として書く。
+fn keep_partial(
+    out_dir: &Path,
+    package: &str,
+    test_target: &str,
+    sites: &[Site],
+    excluded: &BTreeSet<u32>,
+    results: &[(u32, run::Outcome)],
+    reason: &str,
+) -> String {
+    let mut outcomes: BTreeMap<u32, Option<Verdict>> = BTreeMap::new();
+    for id in excluded {
+        outcomes.insert(*id, Some(Verdict::CompileFail));
+    }
+    for (id, outcome) in results {
+        let verdict = (!run::doubtful(outcome)).then(|| run::verdict_of(outcome));
+        outcomes.insert(*id, verdict);
+    }
+    let text = report::render_partial(&report::PartialInput {
+        package,
+        test_target,
+        sites,
+        outcomes: &outcomes,
+        reason,
+    });
+    let path = out_dir.join(PARTIAL_REPORT_FILE);
+    match write_if_changed(&path, text.as_bytes()) {
+        Ok(()) => format!(
+            "{reason}\n\nここまでの変異ごとの結果を {} に残しました。率は出していません。",
+            path.display().to_string().replace('\\', "/")
+        ),
+        Err(e) => format!(
+            "{reason}\n\nここまでの結果をファイルに残せませんでした ({e})。残すはずだった内容:\n{text}"
+        ),
+    }
+}
+
 fn default_jobs() -> usize {
     std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
 }
@@ -532,21 +600,22 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         return Err(format!("パッケージを -p で指定してください\n{USAGE}"));
     };
 
+    // ソースのハッシュは、ソースのどのファイルを読むよりも前 (宣言を読む `cargo metadata` よりも前) に取る。
+    // 評価器のクレートの場所だけを、先の `cargo metadata` で知る。宣言と変異を向けるファイルは、この後で読み直す。
+    // 読んだ後でファイルが変われば、写した後のハッシュとここで取ったハッシュが違うので、止まる。
+    let before = if args.list {
+        None
+    } else {
+        let first = workspace::cargo_metadata(&cargo(), args.manifest.as_deref())?;
+        let (_, crate_dir) = locate_package(&first, package_name)?;
+        let hash = source_hash(&crate_dir)?;
+        Some((crate_dir, hash))
+    };
+
     let metadata = workspace::cargo_metadata(&cargo(), args.manifest.as_deref())?;
-    let root = PathBuf::from(
-        metadata["workspace_root"]
-            .as_str()
-            .ok_or("cargo metadata に workspace_root がありません")?,
-    );
-    let package = metadata["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|p| p["name"].as_str() == Some(package_name))
-        .ok_or_else(|| format!("パッケージ {package_name} がワークスペースにありません"))?;
+    let (root, package_path) = locate_package(&metadata, package_name)?;
+    let package = package_json(&metadata, package_name)?;
     let decl = declaration(package)?;
-    let manifest = Path::new(package["manifest_path"].as_str().unwrap_or_default());
-    let package_path = manifest.parent().unwrap_or(&root).to_path_buf();
     let package_dir = rel_to(&root, &package_path);
     let crate_root = package["targets"]
         .as_array()
@@ -639,7 +708,15 @@ fn execute(args: &[&str]) -> Result<bool, String> {
     if output.as_deref() == Some("") {
         return Err("--out-dir にワークスペースの根そのものは指定できません".to_string());
     }
-    let source_hash = hash_across_copy(&package_path, || {
+    let (hashed_dir, hash_before) = before.expect("--list は、ここへ来る前に返る");
+    if hashed_dir != package_path {
+        return Err(format!(
+            "走りの準備の途中で、評価器のクレートの場所が変わりました ({} から {})。走らせ直してください",
+            hashed_dir.display(),
+            package_path.display()
+        ));
+    }
+    let source_hash = hash_across_copy(&package_path, hash_before, || {
         copy_workspace(&root, &ws, &rewritten, output.as_deref())
     })?;
 
@@ -745,14 +822,28 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         return Err(message);
     }
     let rerun = if run::any_doubtful(&results) {
+        // ここから先で止まると、並列の走りの数時間の結果を捨てることになる。止まる前に、そこまでの結果を残す。
+        let keep = |results: &[(u32, run::Outcome)], reason: String| {
+            keep_partial(
+                &out_dir,
+                package_name,
+                &decl.test,
+                &sites,
+                &excluded,
+                results,
+                &reason,
+            )
+        };
         let (limit, solo_control_secs) = rerun_limit(
             args.timeout_secs.is_some(),
             timeout,
             &exe,
             &package_ws,
             control_limit,
-        )?;
-        run::rerun_doubtful(&exe, &package_ws, &mut results, limit, solo_control_secs)?
+        )
+        .map_err(|reason| keep(&results, reason))?;
+        run::rerun_doubtful(&exe, &package_ws, &mut results, limit, solo_control_secs)
+            .map_err(|reason| keep(&results, reason))?
     } else {
         run::Rerun::none()
     };
@@ -784,15 +875,15 @@ fn execute(args: &[&str]) -> Result<bool, String> {
         timeout_secs: timeout.as_secs_f64(),
         rerun: &rerun,
     });
-    write_if_changed(&out_dir.join(REPORT_FILE), rendered.text.as_bytes())?;
+    // 画面へ先に出す。ファイルに書けなくても、数時間の結果が画面に残る。
     print!("{}", rendered.text);
+    let report_path = out_dir.join(REPORT_FILE);
+    write_if_changed(&report_path, rendered.text.as_bytes()).map_err(|e| {
+        format!("\n報告をファイルに書けませんでした。上の報告が、この走りの結果の全てです。{e}")
+    })?;
     println!(
         "\n(この報告: {})",
-        out_dir
-            .join(REPORT_FILE)
-            .display()
-            .to_string()
-            .replace('\\', "/")
+        report_path.display().to_string().replace('\\', "/")
     );
 
     if let Some(min) = args.min_rate {
@@ -848,20 +939,35 @@ mod tests {
         assert_eq!(locate(&outside, &regions), None);
     }
 
+    fn scratch_crate(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kumiko-mutate-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn f() {}
+",
+        )
+        .unwrap();
+        dir
+    }
+
     /// 写す間にソースが変わったら、どのソースで走ったか言えないので止まる。変わらなければ、今のハッシュを返す。
     #[test]
     fn a_source_that_changes_while_it_is_copied_stops_the_run() {
-        let dir = std::env::temp_dir().join(format!("kumiko-mutate-hash-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("src")).unwrap();
-        fs::write(dir.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        let dir = scratch_crate("hash-copy");
         let now = Source::read(&dir).unwrap().hash;
 
-        let steady = hash_across_copy(&dir, || Ok(()));
+        let steady = hash_across_copy(&dir, now.clone(), || Ok(()));
         assert_eq!(steady, Ok(now.clone()));
 
-        let changing = hash_across_copy(&dir, || {
-            fs::write(dir.join("src/lib.rs"), "pub fn f() { 1; }\n").map_err(|e| e.to_string())
+        let changing = hash_across_copy(&dir, now.clone(), || {
+            fs::write(
+                dir.join("src/lib.rs"),
+                "pub fn f() { 1; }
+",
+            )
+            .map_err(|e| e.to_string())
         });
         let error = changing.unwrap_err();
         let after = Source::read(&dir).unwrap().hash;
@@ -873,8 +979,30 @@ mod tests {
         );
 
         // 写す処理そのものが失敗したら、その誤りを返す。
-        let failed = hash_across_copy(&dir, || Err("写せません".to_string()));
+        let failed = hash_across_copy(&dir, after, || Err("写せません".to_string()));
         assert_eq!(failed, Err("写せません".to_string()));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 「写す前」のハッシュは、ソースを読むより前に取った値を使う。本文を読んだ後・写す前にファイルが変わっても、
+    /// 写す処理が何も変えていなくても、読む前のハッシュと違うので止まる (写す処理の直前に取り直さない)。
+    #[test]
+    fn a_source_that_changes_after_the_hash_was_taken_and_before_the_copy_stops_the_run() {
+        let dir = scratch_crate("hash-before");
+        let before = source_hash(&dir).unwrap();
+        // 本文を読んだ後に、変異を向けるファイルが変わる。
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn f() { 2; }
+",
+        )
+        .unwrap();
+        let result = hash_across_copy(&dir, before.clone(), || Ok(()));
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("走りの準備の途中でソースが変わりました") && error.contains(&before),
+            "{error}"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
