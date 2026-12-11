@@ -42,6 +42,15 @@ pub enum Fault {
     RollbackKeepsPairTotal,
     /// 目的の項を落とす: 稼働の費用の項を数えない (差分でも、一からでも)。
     DropsOpenTerm,
+    /// 手を引いた回数を `u8` で数え、`u64` で数えた回数との差を、目的関数値に足す (差分でも、一からでも)。
+    /// 256 回目の手で、`u8` の数えがあふれる。あふれの検査が有効なビルドでは panic し、無効なビルドでは
+    /// 黙って 0 に戻り、差の 256 が目的関数値に入って、仕様の値と食い違う。
+    OverflowsMoveCounter,
+    /// 初期解の後の、一からの評価だけが、目的関数値を 1000 高く返す (差分は正しく、状態も変えない)。
+    /// 高い値は最良を下回らないので、関門へは出ない。
+    FullEvaluationReturnsHigh,
+    /// 実行可能な 5 回目の試行が、有限でない目的関数値 (NaN) を返す。
+    NonFiniteTrial,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,6 +148,10 @@ pub struct Shop {
     saved: State,
     pending: Option<MoveKind>,
     reported: f64,
+    /// `Fault::OverflowsMoveCounter` が数える、手を引いた回数 (`u8`)。
+    drawn: u8,
+    /// 同じ回数を `u64` で数えたもの。`drawn` があふれていなければ、同じ値である。
+    drawn_wide: u64,
     pub seen: Seen,
 }
 
@@ -158,6 +171,8 @@ impl Shop {
             saved: state,
             pending: None,
             reported: 0.0,
+            drawn: 0,
+            drawn_wide: 0,
             seen: Seen::default(),
         };
         shop.seen.naive_best = shop.objective();
@@ -166,6 +181,11 @@ impl Shop {
 
     pub fn machine_of(&self) -> [usize; JOBS] {
         self.state.machine_of
+    }
+
+    /// `Fault::OverflowsMoveCounter` が数えた、手を引いた回数 (`u8` なので 256 で 0 に戻る)。
+    pub fn drawn(&self) -> u8 {
+        self.drawn
     }
 
     pub fn load(&self) -> [i64; MACHINES] {
@@ -192,7 +212,8 @@ impl Shop {
         } else {
             OPEN_WEIGHT * f64::from(self.state.open)
         };
-        let exact = self.state.pair_total - dropped + open_cost;
+        let counter_error = (self.drawn_wide - u64::from(self.drawn)) as f64;
+        let exact = self.state.pair_total - dropped + open_cost + counter_error;
         if self.fault == Fault::OffWithinTolerance {
             exact * (1.0 + 1e-10)
         } else {
@@ -204,6 +225,10 @@ impl Shop {
 impl Evaluator for Shop {
     fn try_move(&mut self, rng: &mut Rng) -> Trial {
         assert!(self.pending.is_none(), "手を当てたまま、次の手を引かれた");
+        if self.fault == Fault::OverflowsMoveCounter {
+            self.drawn += 1;
+            self.drawn_wide += 1;
+        }
         self.saved = self.state;
         let skips_join_cost = self.fault == Fault::DropsPairUpdate;
         let kind = if rng.below(2) == 0 {
@@ -237,10 +262,12 @@ impl Evaluator for Shop {
         }
         counts[1] += 1;
         let exact = self.objective();
-        let objective = if self.fault == Fault::DriftsLow {
-            exact - exact.abs() * 1e-13
-        } else {
-            exact
+        let objective = match self.fault {
+            Fault::DriftsLow => exact - exact.abs() * 1e-13,
+            Fault::NonFiniteTrial if self.seen.moves.iter().map(|m| m[1]).sum::<u64>() == 5 => {
+                f64::NAN
+            }
+            _ => exact,
         };
         self.reported = objective;
         Trial {
@@ -285,6 +312,9 @@ impl Evaluator for Shop {
         }
         if self.fault == Fault::FullEvaluationIsNotFinite {
             return Some(f64::NEG_INFINITY);
+        }
+        if self.fault == Fault::FullEvaluationReturnsHigh && self.seen.full_evaluations > 1 {
+            return Some(self.objective() + 1000.0);
         }
         Some(self.objective())
     }

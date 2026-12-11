@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/kumiko", "evaluators/nested-partition", "tools/np-bench", "tools/np-bench/pad", "xtask"]
+members = ["crates/kumiko", "crates/kumiko-provenance", "evaluators/nested-partition", "tools/np-bench", "tools/np-bench/pad", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -8,6 +8,11 @@ rust-version = "1.95"
 
 [profile.release]
 codegen-units = 1
+
+# 整数のあふれの検査を有効にした Release。`cargo xtask verify` が、評価器のクレートのテストをこれで走らせる。
+[profile.checked]
+inherits = "release"
+overflow-checks = true
 
 [profile.dev.package.kumiko]
 opt-level = 2

@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod mutate;
+mod overflow;
+mod periodic;
+mod provenance;
 mod unsafe_check;
 mod workspace;
 
@@ -17,18 +20,20 @@ struct CargoStep {
 enum Step {
     Cargo(CargoStep),
     UnsafeCheck,
+    Overflow,
 }
 
 impl Step {
     fn name(&self) -> &'static str {
         match self {
             Self::Cargo(step) => step.name,
-            Self::UnsafeCheck => "unsafe の検査",
+            Self::UnsafeCheck => "unsafe の検査と来歴の記録の検査",
+            Self::Overflow => "テスト (整数のあふれの検査つき)",
         }
     }
 }
 
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 6] = [
     Step::Cargo(CargoStep {
         name: "整形の検査 (cargo fmt)",
         args: &["fmt", "--all", "--check"],
@@ -54,6 +59,7 @@ const STEPS: [Step; 5] = [
         name: "テスト (Release)",
         args: &["test", "--workspace", "--locked", "--release"],
     }),
+    Step::Overflow,
 ];
 
 /// `cargo run` は実行時に、ビルドに使った cargo の実体のパスを CARGO で渡す。
@@ -118,7 +124,12 @@ fn verify() -> bool {
         println!("== 段 {}/{total}: {} ==", i + 1, step.name());
         let passed = match step {
             Step::Cargo(cargo_step) => run_cargo(cargo_step, &root),
-            Step::UnsafeCheck => run_unsafe_check(None),
+            Step::UnsafeCheck => {
+                let unsafe_passed = run_unsafe_check(None);
+                let provenance_passed = provenance::check(None);
+                unsafe_passed && provenance_passed
+            }
+            Step::Overflow => overflow::run(&root),
         };
         if !passed {
             println!("== 失敗: {} ==", step.name());
@@ -130,6 +141,20 @@ fn verify() -> bool {
     true
 }
 
+fn usage() -> ExitCode {
+    eprintln!("使い方: cargo xtask verify");
+    eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
+    eprintln!("        cargo xtask periodic [coverage|mutants|proofs|miri]");
+    eprintln!(
+        "        cargo xtask provenance record -p <パッケージ> [--manifest-path <Cargo.toml>]"
+    );
+    eprintln!("        cargo xtask provenance check [--manifest-path <Cargo.toml>]");
+    eprintln!(
+        "        cargo xtask mutate -p <パッケージ> [--list] (詳しくは cargo xtask mutate)"
+    );
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let passed = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -139,14 +164,12 @@ fn main() -> ExitCode {
         ["unsafe-check", "--manifest-path", manifest] => {
             run_unsafe_check(Some(Path::new(manifest)))
         }
-        _ => {
-            eprintln!("使い方: cargo xtask verify");
-            eprintln!("        cargo xtask unsafe-check [--manifest-path <Cargo.toml>]");
-            eprintln!(
-                "        cargo xtask mutate -p <パッケージ> [--list] (詳しくは cargo xtask mutate)"
-            );
-            return ExitCode::from(2);
-        }
+        ["periodic", ref rest @ ..] => periodic::run(rest),
+        ["provenance", ref rest @ ..] => match provenance::run(rest) {
+            Some(passed) => passed,
+            None => return usage(),
+        },
+        _ => return usage(),
     };
     if passed {
         ExitCode::SUCCESS

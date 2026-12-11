@@ -281,8 +281,18 @@ impl Requirement {
     ///
     /// 要求に足りないマス・数が 0 でない除外・仕様に無い名前の除外が 1 つでもあるとき。
     pub fn judge(&self, coverage: &Coverage) -> Result<(), Shortfalls> {
+        self.judged(coverage).map(|_| ())
+    }
+
+    /// [`judge`](Self::judge) と同じ判定で、合格のときに数を返す。数は、来歴の記録 ([`crate::provenance`]) に載せる。
+    ///
+    /// # Errors
+    ///
+    /// [`judge`](Self::judge) と同じ。
+    pub fn judged(&self, coverage: &Coverage) -> Result<Pass, Shortfalls> {
         let minimum = self.minimum.get();
         let mut items = Vec::new();
+        let mut cells = 0;
         let demanded = coverage
             .constraints()
             .iter()
@@ -309,6 +319,7 @@ impl Requirement {
             if !self.demands(&cell, coverage) {
                 continue;
             }
+            cells += 1;
             let count = cell.count(coverage).unwrap_or(0);
             if count < minimum {
                 items.push(Shortfall::Lacking {
@@ -334,7 +345,12 @@ impl Requirement {
             }
         }
         if items.is_empty() {
-            Ok(())
+            Ok(Pass {
+                states: coverage.states(),
+                minimum,
+                cells,
+                exclusions: self.exclusions.len() as u64,
+            })
         } else {
             Err(Shortfalls {
                 states: coverage.states(),
@@ -351,6 +367,42 @@ impl Requirement {
             requirement: self,
             coverage,
         }
+    }
+}
+
+/// 合格した判定の数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pass {
+    states: u64,
+    minimum: u64,
+    cells: u64,
+    exclusions: u64,
+}
+
+impl Pass {
+    /// 表に数えた試行の数 (足し合わせた表の合計)。
+    #[must_use]
+    pub fn states(&self) -> u64 {
+        self.states
+    }
+
+    /// 要求した最小の回数。
+    #[must_use]
+    pub fn minimum(&self) -> u64 {
+        self.minimum
+    }
+
+    /// 最小の回数を要求して、満たしたマスの数。除外したマスと、親のマスが 0 の子のマスは入らない。
+    /// 単独の違反のマスは、親の違反のマスが除外されたときも入らない。
+    #[must_use]
+    pub fn cells(&self) -> u64 {
+        self.cells
+    }
+
+    /// 理由つきで除外したマスの数。
+    #[must_use]
+    pub fn exclusions(&self) -> u64 {
+        self.exclusions
     }
 }
 

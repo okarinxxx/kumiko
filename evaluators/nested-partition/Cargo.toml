@@ -17,3 +17,6 @@ kumiko = { path = "../../crates/kumiko" }
 files = ["src/hand.rs", "src/moves.rs", "src/evaluator.rs"]
 test = "mutation_checks"
 classification = "mutation/classification.toml"
+
+[build-dependencies]
+kumiko-provenance = { path = "../../crates/kumiko-provenance" }
