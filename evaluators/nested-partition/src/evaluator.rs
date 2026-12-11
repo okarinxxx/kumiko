@@ -27,9 +27,13 @@ impl NestedPartition {
     ///
     /// # Panics
     ///
-    /// 初期解が実行不能のとき、注文が 64 を超えるとき、合金の番号が 32 以上のとき、または取り数の表が
-    /// 「注文ごとに取り数 1・2・3 の 3 行が、この順に並ぶ」形でないとき。
+    /// 初期解が実行不能のとき、注文が 64 を超えるとき、合金の番号が 32 以上のとき、取り数の表が
+    /// 「注文ごとに取り数 1・2・3 の 3 行が、この順に並ぶ」形でないとき、または
+    /// [`Instance::unsupported_shape`] が理由を返すとき。
     pub fn new(model: &Model, instance: &Instance) -> Result<Self, UnknownMove> {
+        if let Some(reason) = instance.unsupported_shape() {
+            panic!("評価器が前提にするインスタンスの形の外です: {reason}");
+        }
         let mut kinds = Vec::with_capacity(MOVE_NAMES.len());
         for name in MOVE_NAMES {
             kinds.push(MoveKind::named(&model.spec, name)?);

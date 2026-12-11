@@ -137,6 +137,48 @@ pub struct Instance {
     pub unit: f64,
 }
 
+impl Instance {
+    /// 評価器が前提にする形の外なら、その理由を返す。仕様は、この形の外のインスタンスを、評価器と違う答えで評価する。
+    ///
+    /// - 幅の対応がある (注文, 注文) の対で、取り数の行の熱間の幅が無い。そのスラブの熱間の幅が無くなり、仕様は、
+    ///   USP の製品の数を体積 0 で割って評価できない。評価器は実行可能と答える。
+    /// - 同じ SP・USP・スラブに載せられない注文の対 (`cant_sp`・`cant_usp`・`cant_slab`) が、下三角 (行が後の注文) にだけある。
+    ///   仕様は上三角 (行が先の注文) だけを読み、評価器は両方を読む。
+    #[must_use]
+    pub fn unsupported_shape(&self) -> Option<String> {
+        let orders = self.orders;
+        // 取り数の行の並びは、注文ごとに同じ数の行が続く形 (別の形は、評価器の構築が別に止める)。
+        let per_order = self.vo_types / orders.max(1);
+        for vo in 0..self.vo_types {
+            for order in 0..orders {
+                let aligned = self.align_width[vo / per_order.max(1) * orders + order].is_some();
+                if aligned && self.vo_hot_width[vo * orders + order].is_none() {
+                    return Some(format!(
+                        "取り数の行 {vo} の熱間の幅 vo_hot_width が、幅の対応のある注文 {order} の列で無い"
+                    ));
+                }
+            }
+        }
+        let tables = [
+            ("cant_sp", &self.cant_sp),
+            ("cant_usp", &self.cant_usp),
+            ("cant_slab", &self.cant_slab),
+        ];
+        for (name, table) in tables {
+            for first in 0..orders {
+                for later in first + 1..orders {
+                    if table[later * orders + first] > 0 && table[first * orders + later] <= 0 {
+                        return Some(format!(
+                            "{name} の注文 {later} と注文 {first} の対が、下三角 ({name}[{later}][{first}]) にだけある"
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
 struct Reader<'a> {
     file: &'a str,
     lines: std::iter::Enumerate<std::str::Lines<'a>>,

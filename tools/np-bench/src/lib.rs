@@ -3,6 +3,7 @@
 
 pub mod bare;
 pub mod coverage_data;
+pub mod edge_data;
 pub mod foundation;
 pub mod gate_share;
 pub mod instance_text;

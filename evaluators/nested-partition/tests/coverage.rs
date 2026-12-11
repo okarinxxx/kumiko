@@ -37,7 +37,11 @@ const fn trials(release: u64) -> u64 {
 ///   `furnace_rows_cut`・`hot_width_cap`)。3,000 試行では、最小の回数 10 を僅かに越えるか、越えない。
 /// - 表の値を散らす・境の値に乗せる 7 つ (`scattered_orders` から `scattered_furnace`)。網羅の穴ではなく、評価器の誤り (変異) を
 ///   照合が捕まえられる状態を足す (`cargo xtask mutate`)。作り方と狙いは `data/coverage/README.md`。
-const COVERAGE_DATA: [(&str, u64); 19] = [
+/// - 初期解を表の境の値に置くデータ 6 つ (`boundary_rows` から `edge_micro`)。評価器の誤りは、初期解の最初の照合で落ちるので、
+///   試行の数は 200 にする (試行の数を増やしても、初期解より多くは捕まえない)。
+/// - 注文の集合・本数の行・製品の並びを変えるデータ 4 つ (`unsorted_start` から `mixed_width_lo_slab`)。乱歩が誤りの出る状態へ
+///   動く手が要るので、600 から 2,000 試行にする。
+const COVERAGE_DATA: [(&str, u64); 29] = [
     ("defray_rows_cut", 9_000),
     ("defray_weight_cap", 3_000),
     ("order_width_cap", 9_000),
@@ -57,6 +61,16 @@ const COVERAGE_DATA: [(&str, u64); 19] = [
     ("one_order_slab_width", 6_000),
     ("scattered_furnace", 6_000),
     ("short_vps", 6_000),
+    ("boundary_rows", 200),
+    ("tight_caps", 200),
+    ("unsorted_start", 600),
+    ("edge_lengths", 200),
+    ("edge_ties", 200),
+    ("edge_micro", 200),
+    ("one_order_tight_weight", 1_000),
+    ("no_count_row", 1_000),
+    ("mixed_width_lo_sp", 2_000),
+    ("mixed_width_lo_slab", 2_000),
 ];
 
 /// 生成器のままの構成。

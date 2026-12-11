@@ -256,7 +256,8 @@ fn check_move(
     moves
 }
 
-fn drive(name: &str, instance: &Instance) {
+/// 乱歩なしで手を引き続け、手ごとの決まりを確かめる。引けずに引き直した回数 (`draw_failures`) を返す。
+fn drive(name: &str, instance: &Instance) -> usize {
     let model =
         model::build(instance).unwrap_or_else(|e| panic!("{name}: 仕様を確定できません: {e:?}"));
     let mut evaluator =
@@ -264,8 +265,21 @@ fn drive(name: &str, instance: &Instance) {
     let mut shadow = Shadow::new(instance);
     let mut rng = Rng::new(SEED);
     let mut seen = [0usize; MOVE_NAMES.len()];
+    assert_eq!(
+        evaluator.draw_failures(),
+        0,
+        "{name}: 手を 1 つも引かないうちに、引き直しの回数が 0 でない"
+    );
+    let mut failures = 0;
     for trial_index in 0..TRIALS {
         let trial = evaluator.try_move(&mut rng);
+        let now = evaluator.draw_failures();
+        assert!(
+            now >= failures,
+            "{name} の {} 試行目: 引き直しの回数が {failures} から {now} へ減りました",
+            trial_index + 1
+        );
+        failures = now;
         let kind = trial.kind.position();
         seen[kind] += 1;
         let transfers = evaluator.last_transfers().to_vec();
@@ -280,7 +294,12 @@ fn drive(name: &str, instance: &Instance) {
             evaluator.rollback();
         }
     }
-    eprintln!("{name}: 手の種類ごとの回数 {seen:?}");
+    eprintln!("{name}: 手の種類ごとの回数 {seen:?}、引き直し {failures} 回");
+    assert!(
+        failures < TRIALS * 1_000,
+        "{name}: 引き直しの回数 {failures} が、試行 {TRIALS} 回に対して多すぎます"
+    );
+    failures
 }
 
 fn load_coverage(name: &str) -> Instance {
@@ -293,13 +312,20 @@ fn load_coverage(name: &str) -> Instance {
 fn g3_every_drawn_move_does_what_its_name_says_on_the_generator_data() {
     for name in ["small_100_10", "medium_270_36"] {
         let instance = instance::load(name).unwrap_or_else(|e| panic!("{e}"));
-        drive(name, &instance);
+        let _ = drive(name, &instance);
     }
 }
 
 #[test]
 fn g3_every_drawn_move_does_what_its_name_says_on_the_coverage_data() {
     for name in ["one_order", "two_orders", "slab_conflicts"] {
-        drive(name, &load_coverage(name));
+        let failures = drive(name, &load_coverage(name));
+        if name == "one_order" {
+            // 全ての製品が同じ注文なので、製品の入れ替えは必ず引けず、引き直しが起きる。
+            assert!(
+                failures > 0,
+                "{name}: 引けない手があるのに、引き直しを数えていない"
+            );
+        }
     }
 }

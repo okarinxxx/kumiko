@@ -81,16 +81,7 @@ operator = "0→1"
 original = "for j in 0..orders {…}"
 nth = 1
 class = "missed"
-reason = "データの穴: 注文 0 との対 (`m[o * orders + 0] > 0`、o ≠ 0) だけが違う。`cant_*` の表が左右対称なデータだけで、行 0 の側の対が同じ衝突を拾う。非対称の表のデータが無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "Hand::new"
-operator = "文の削除"
-original = "block.sort_unstable();"
-nth = 1
-class = "missed"
-reason = "データの穴: 初期の分割のブロックの中が昇順に並ばないデータが無い (初期解は、要素ごとにブロックが 1 つ)。`sort_unstable` を消しても、`partition_point` の前提が崩れない。"
+reason = "データの穴: 注文 0 との対 (`m[o * orders + 0] > 0`、o ≠ 0) だけが違う。`cant_*` の表が左右対称なデータだけで、行 0 の側の対が同じ衝突を拾う。非対称の表のデータが無い。二巡目の調べ: 仕様は `cant_*` の上三角だけを読み、`Hand::new` は両方を読む。評価器が仕様と合うデータでは下三角が空なので、この変異は元と同じ答えになる。下三角だけの表は元の評価器も仕様と食い違うので、`Instance::unsupported_shape` が構築で止める (そのデータは作れない)。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -203,15 +194,6 @@ reason = "同値: 幅が等しいときに代入し直すだけで、代入す�
 [[survivor]]
 file = "src/hand.rs"
 function = "eval_slab"
-operator = "max→min"
-original = "lo = lo.max(tab.hot_width_lo[o as usize]);"
-nth = 1
-class = "missed"
-reason = "データの穴: 注文の集合の下限を、最大でなく最小にする。注文ごとの `width_lo`・`hot_width_lo` が全て同じ (600) で、最大と最小が結果に出ない。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
 operator = "0i64→1i64"
 original = "let mut face_cut = 0i64;"
 nth = 1
@@ -239,24 +221,6 @@ reason = "同値: `slab_hw` が無いとき、`slab_live` なら生きた VP に
 [[survivor]]
 file = "src/hand.rs"
 function = "eval_slab"
-operator = "<→<="
-original = "thick_int >= tlo && thick_int < tup && width_int > wlo && width_int <= wup"
-nth = 1
-class = "missed"
-reason = "境の値だけ: スラブの厚み (500 − 2 × 面削り) が、炉の行の厚みの境 (400・500) とちょうど等しい状態が無い。面削りは 1〜8 で、厚みは 484〜498。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "thick_int >= tlo && thick_int < tup && width_int > wlo && width_int <= wup"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 幅が表の境 (行の下限・上限、注文の下限・上限) とちょうど等しい状態が無い。幅は整数で、境も整数なので、等しい状態を作るデータがあれば違いが出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
 operator = "if c→if false"
 original = "if v.live {…}"
 nth = 1
@@ -270,34 +234,7 @@ operator = "false→true"
 original = "return false;"
 nth = 11
 class = "missed"
-reason = "データの穴: 熱間の幅の表に無い (幅 0 の) 生きたスラブが、炉の行を持つ入力が無い。幅 0 の炉の行を足したデータなら、`return true` と `return false` の違いが出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "let row = tab .usplen_mask .iter() .zip(&tab.usplen_width_lo) .zip(&tab.usplen_width_up) .position(|…"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 幅が表の境 (行の下限・上限、注文の下限・上限) とちょうど等しい状態が無い。幅は整数で、境も整数なので、等しい状態を作るデータがあれば違いが出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "max→min"
-original = "lo = lo.max(tab.width_lo[o as usize]);"
-nth = 1
-class = "missed"
-reason = "データの穴: 注文の集合の下限を、最大でなく最小にする。注文ごとの `width_lo`・`hot_width_lo` が全て同じ (600) で、最大と最小が結果に出ない。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "<→<="
-original = "if hw < lo || hw > up {…}"
-nth = 2
-class = "missed"
-reason = "境の値だけ: 幅が表の境 (行の下限・上限、注文の下限・上限) とちょうど等しい状態が無い。幅は整数で、境も整数なので、等しい状態を作るデータがあれば違いが出る。"
+reason = "データの穴: 熱間の幅の表に無い (幅 0 の) 生きたスラブが、炉の行を持つ入力が無い。幅 0 の炉の行を足したデータなら、`return true` と `return false` の違いが出る。二巡目の調べ: 届くのは、生きた VP を持つスラブの熱間の幅が全て `None` のとき。元の評価器はここで実行不能と答えるので、初期解には置けない。歩きで届く表は、注文 0 の幅の対応を `None` にして別の注文と同じスラブに置く 1 通りだけ試し、初期解が他の制約で実行不能になって作れなかった。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -307,15 +244,6 @@ original = "if sl.orders != 0 {…}"
 nth = 1
 class = "equivalent"
 reason = "同値: SP の注文の集合が空 (`sl.orders == 0`) のとき、この枝を通すと `blade`・`spare` などが `-inf` で入るが、その SP には生きた VP も充填の VP (`filler_vp`) も無く、`step` が `None` なので `copies` は 0、`length`・`weight` は `None` のまま。`-inf` を使う値 (`base` は NaN) は、`length` が `Some` のときだけ使われる出力と USP の足し算に届かない。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "<→<="
-original = "if let Some(p) = v.pieces_per_mm && best_ppm.is_none_or(|bp| p < bp) {…}"
-nth = 1
-class = "missed"
-reason = "データの穴: 充填の VP の選び (`pieces_per_mm` の最小) が結果に出る状態が無い。VP が複数ある SP で、複製が入る状態が少ない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -333,43 +261,7 @@ operator = "0.0→1.0"
 original = "sl.length_min = max2(max_length_lo, Some(dmin.unwrap_or(0.0)));"
 nth = 1
 class = "missed"
-reason = "データの穴: `dmin` が `None` で、`max_length_lo` が 1 未満のとき (`length_lo < 1`) だけ違う。`length_lo` が 1 未満の表が無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">=→>"
-original = "if let Some(g) = gap && g >= -SUM_SLACK {…}"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "-x→x"
-original = "if let Some(g) = gap && g >= -SUM_SLACK {…}"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "+→-"
-original = "a = sl.step.map(|st| (g / st + SUM_SLACK).floor() + 1.0);"
-nth = 2
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "+→-"
-original = "Some(r) => max2(Some((r + SUM_SLACK).floor()), Some(0.0)),"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
+reason = "データの穴: `dmin` が `None` で、`max_length_lo` が 1 未満のとき (`length_lo < 1`) だけ違う。`length_lo` が 1 未満の表が無い。二巡目の調べ: `length_lo` が 0 より大きく 1 未満でも、0.0 と 1.0 の差は `ceil(lm / 10)` で消える。差が出るのは `length_lo` が 0 のときの隙間だけで、答えに届くのは SP の基本の長さが 1e-6 以下 (SP の長さが 0) のときだけ。SP の長さ 0 は、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -379,33 +271,6 @@ original = "None => 0,"
 nth = 1
 class = "equivalent"
 reason = "同値: `m` が `None` になるのは、`a` か `b` が `None` のとき。`a` は `step` が `None` のとき、`b` は `step`・`base`・`length_max` のどれかが `None` のとき `None` で、そのとき充填の VP が無い。`copies` が読まれるのは `step` (= 充填の VP がある) を使う `length`・`pieces`・出力の `repeat` だけなので、`None` の腕の値は誰にも読まれない。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "if let (Some(dr), Some(w)) = (sl.defray_row, sl.weight) && w > tab.defray_weight_max[dr as usize] {……"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 重さ (厚み × 幅 × 長さ × 比重) と上限が、浮動小数でちょうど等しい状態が無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "if let (Some(dr), Some(len)) = (sl.defray_row, sl.length) && len > tab.defray_length_max[dr as usize…"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "if let (Some(w), Some(wup)) = (sl.weight, min_weight_up) && w > wup {…}"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 重さ (厚み × 幅 × 長さ × 比重) と上限が、浮動小数でちょうど等しい状態が無い。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -446,15 +311,6 @@ reason = "同値: 等しいときに代入し直すだけで、代入する値�
 [[survivor]]
 file = "src/hand.rs"
 function = "eval_slab"
-operator = "<→<="
-original = "if best_ppm.is_none_or(|bp| ppm < bp) {…}"
-nth = 1
-class = "missed"
-reason = "データの穴: 充填の選びの同値 (`ppm`・`ppv` が等しい) のとき、後を選ぶ。等しいが長さ・本数の違う組が無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
 operator = ">→>="
 original = "length_max = Some(if sg > n {…} else {…});"
 nth = 1
@@ -468,43 +324,7 @@ operator = ">→>="
 original = "if let Some(g) = gap && g > SUM_SLACK {…}"
 nth = 1
 class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "-→+"
-original = "a = per.map(|p| (g / p - SUM_SLACK).ceil());"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "+→-"
-original = "Some(r) => max2(Some((r + SUM_SLACK).floor()), Some(0.0)),"
-nth = 2
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "0→1"
-original = "None => 0,"
-nth = 2
-class = "missed"
-reason = "データの穴: `m` が `None` (充填の SP の長さが無い) の USP で `one_sp` のときだけ違う。`align_length` の対角が無く、長さが決まらない入力が無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "if let (Some(hot), Some(lm)) = (ul.hot, length_max) && hot > lm as f64 {…}"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
+reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。二巡目の調べ: 答えが変わるのは `gap` が f64 の 1e-6 ちょうどで、充填の SP の長さ (`per`) が決まるとき。そのとき `base` は長さ 10 以上の SP を含み 8 以上で、`lm` も 8 以上なので、`lm - base` は 2^-49 の倍数になる。1e-6 は 2^-49 の倍数でないので、ちょうどにならない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -519,28 +339,10 @@ reason = "同値: `one_sp` のとき `gap = Some(0.0)` で、`g > SUM_SLACK` が
 file = "src/hand.rs"
 function = "eval_slab"
 operator = "<→<="
-original = "if best_ppv.is_none_or(|bp| ppv < bp) {…}"
-nth = 1
-class = "missed"
-reason = "データの穴: 充填の選びの同値 (`ppm`・`ppv` が等しい) のとき、後を選ぶ。等しいが長さ・本数の違う組が無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "<→<="
 original = "if let Some(cl) = ul.count_limit && count_limit.is_none_or(|x| cl < x) {…}"
 nth = 1
 class = "equivalent"
 reason = "同値: 等しいときに代入し直すだけで、代入する値は置き換える相手と同じ値 (`normal`・`single`・`length_max`・`count_limit`)。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "3000.0→0.0"
-original = "let length_min = cmax( 3000.0, match furnace { Some(f) => tab.furnace_length_lo[f] as f64, None => 0…"
-nth = 1
-class = "missed"
-reason = "データの穴: `furnace_length_lo` が 3000 未満の炉の行が無い (全て 3000)。`cmax(3000.0, ..)` と `cmax(0.0, ..)` が同じ値になる。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -581,56 +383,11 @@ reason = "同値: スラブが生きていないとき、充填の USP が無い
 [[survivor]]
 file = "src/hand.rs"
 function = "eval_slab"
-operator = "0.0→1.0"
-original = "let mut a: OD = Some(0.0);"
-nth = 3
-class = "missed"
-reason = "データの穴: スラブが既に最小の長さを越えていて (`gap < -SUM_SLACK`)、複製の余地 (`room >= 1`) がある状態が無い。最小の長さ 3000 に対して、スラブに載る USP が短い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "if c→if true"
-original = "if gap >= -SUM_SLACK {…}"
-nth = 1
-class = "missed"
-reason = "データの穴: スラブが既に最小の長さを越えていて (`gap < -SUM_SLACK`)、複製の余地 (`room >= 1`) がある状態が無い。最小の長さ 3000 に対して、スラブに載る USP が短い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
 operator = ">=→>"
 original = "if gap >= -SUM_SLACK {…}"
 nth = 1
 class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "-x→x"
-original = "if gap >= -SUM_SLACK {…}"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "+→-"
-original = "a = per.map(|p| (gap / p + SUM_SLACK).floor() + 1.0);"
-nth = 2
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "0→1"
-original = "None => 0,"
-nth = 3
-class = "missed"
-reason = "データの穴: `count_limit` が `None` (どの本数の行にも当たらない) の入力が無い。本数の表の最後の行が、全てに当たる行である。"
+reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。二巡目の調べ: スラブの隙間が -1e-6 ちょうどになる表 (厚み・幅から決まる体積と、USP の体積の浮動小数の一致) は作れなかった。SP の隙間 (#347) と違い、体積の積と差が丸めを挟むので、作り方を見つけていない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -640,24 +397,6 @@ original = "if let Some(cl) = count_limit && slab_live_count + copies > cl {…}
 nth = 1
 class = "equivalent"
 reason = "同値: `copies` は `min(a, b)` で、`b = max(floor(cl - live + 1e-6), 0)` (`cl - live` は整数)。`copies > 0` のときは `live + copies <= cl` で、`live - copies > cl` も偽。`copies == 0` のときは両方が `live > cl` で同じ。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "0.0→1.0"
-original = "None => 0.0,"
-nth = 3
-class = "missed"
-reason = "データの穴: 充填の USP が無い (`per` が `None`) 生きたスラブの入力が無い。`align_length` の対角が全てある。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "-→+"
-original = "((need / area - SUM_SLACK).ceil() / SLAB_ROUND_UNIT - SUM_SLACK).ceil() * SLAB_ROUND_UNIT"
-nth = 2
-class = "missed"
-reason = "境の値だけ: 長さの比べ・丸め (`SUM_SLACK` の足し引き、`>` と `>=`) が、割り切れる・等しい値のときだけ違う。長さの表が実数で、割り切れる・等しい状態が無い。長さの表を 10 の倍数にしたデータなら出る。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -676,24 +415,6 @@ original = "if slab_orders != 0 {…}"
 nth = 2
 class = "equivalent"
 reason = "同値: この文は `slab_live` が真のときだけ通る枝の中にあり、スラブが生きていれば注文の集合は空でない。`slab_orders != 0` は常に真。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = "0→1"
-original = "if slab_orders != 0 {…}"
-nth = 2
-class = "missed"
-reason = "データの穴: 注文の集合がちょうど {0} (`mask == 1`) のときの判定を外す変異。注文 0 だけのスラブ・SP が、その判定の上限を破る状態が無い。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
-operator = ">→>="
-original = "if need * g > tab.furnace_weight_up[f] {…}"
-nth = 1
-class = "missed"
-reason = "境の値だけ: 重さ (厚み × 幅 × 長さ × 比重) と上限が、浮動小数でちょうど等しい状態が無い。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -720,7 +441,7 @@ operator = "1.0→0.0"
 original = "usp_penalty += cmax(lm - len, 0.0) / cmax(lm, 1.0);"
 nth = 1
 class = "missed"
-reason = "データの穴: `length_min` が 1 未満 (`cmax(lm, 1.0)` と `cmax(lm, 0.0)` が違う) の入力が無い。"
+reason = "データの穴: `length_min` が 1 未満 (`cmax(lm, 1.0)` と `cmax(lm, 0.0)` が違う) の入力が無い。二巡目の調べ: `lm < 1` かつ `lm - len > 0` には SP の長さ `len` が 1 未満が要る。SP の長さは 10 の倍数に丸めるので 1 未満は 0 だけで、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
 
 [[survivor]]
 file = "src/hand.rs"
@@ -729,7 +450,7 @@ operator = "1.0→0.0"
 original = "usp_penalty += cmax(lm - hot, 0.0) / cmax(lm, 1.0);"
 nth = 1
 class = "missed"
-reason = "データの穴: `length_min` が 1 未満 (`cmax(lm, 1.0)` と `cmax(lm, 0.0)` が違う) の入力が無い。"
+reason = "データの穴: `length_min` が 1 未満 (`cmax(lm, 1.0)` と `cmax(lm, 0.0)` が違う) の入力が無い。二巡目の調べ: `lm < 1` かつ `lm - hot > 0` には USP の長さ `hot` が 1 未満が要る。`ul.length_min` が決まる USP は、長さが 10 以上の SP を持つ (長さ 0 の SP は仕様が評価できない) ので、`hot` は 10 以上。"
 
 [[survivor]]
 file = "src/moves.rs"
@@ -832,15 +553,6 @@ reason = "時間切れ。`adjust_live` が同じ段へ再帰する (`l + 0`)。�
 
 [[survivor]]
 file = "src/moves.rs"
-function = "MoveGen::new"
-operator = "0→1"
-original = "MoveGen { m, order: inst.order_of_product.iter().map(|&o| o as u32).collect(), scratch: Vec::new(), …"
-nth = 1
-class = "missed"
-reason = "数えるだけ: `draw_failures` (手を引けずに引き直した回数) の初期値・増え方だけが変わる。評価器の値・状態・引く手は変わらない。この数は、引いた手の照合にも網羅の表にも使われない。"
-
-[[survivor]]
-file = "src/moves.rs"
 function = "MoveGen::draw"
 operator = "<→<="
 original = "let (kind, ok) = if r < 4.0 {…} else if r < 4.3 {…} else {…};"
@@ -910,33 +622,6 @@ original = "let (kind, ok) = if r < 4.0 {…} else if r < 4.3 {…} else {…};"
 nth = 2
 class = "missed"
 reason = "手の引き方だけが変わる: 2 つの枝の条件を入れ替える形で、どちらの枝も同じ確率 (2% と 2%、30% と 30%) で引かれる。分布は同じで、同じ種の手の列だけが変わる。"
-
-[[survivor]]
-file = "src/moves.rs"
-function = "MoveGen::draw"
-operator = "文の削除"
-original = "self.draw_failures += 1;"
-nth = 1
-class = "missed"
-reason = "数えるだけ: `draw_failures` (手を引けずに引き直した回数) の初期値・増え方だけが変わる。評価器の値・状態・引く手は変わらない。この数は、引いた手の照合にも網羅の表にも使われない。"
-
-[[survivor]]
-file = "src/moves.rs"
-function = "MoveGen::draw"
-operator = "+=→-="
-original = "self.draw_failures += 1;"
-nth = 1
-class = "missed"
-reason = "数えるだけ: `draw_failures` (手を引けずに引き直した回数) の初期値・増え方だけが変わる。評価器の値・状態・引く手は変わらない。この数は、引いた手の照合にも網羅の表にも使われない。"
-
-[[survivor]]
-file = "src/moves.rs"
-function = "MoveGen::draw"
-operator = "1→0"
-original = "self.draw_failures += 1;"
-nth = 1
-class = "missed"
-reason = "数えるだけ: `draw_failures` (手を引けずに引き直した回数) の初期値・増え方だけが変わる。評価器の値・状態・引く手は変わらない。この数は、引いた手の照合にも網羅の表にも使われない。"
 
 [[survivor]]
 file = "src/moves.rs"
