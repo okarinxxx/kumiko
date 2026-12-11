@@ -203,15 +203,6 @@ reason = "同値: `slab_orders == 0` のとき、幅 `slab_hw` が無く (`slab_
 [[survivor]]
 file = "src/hand.rs"
 function = "eval_slab"
-operator = "if c→if true"
-original = "if slab_orders != 0 {…}"
-nth = 1
-class = "missed"
-reason = "あふれの検査が無いビルドだけ: `slab_orders == 0` のとき `face_cut = i64::MIN` になり、`500 - 2 * face_cut` がオーバーフローする。Release (測ったビルド) では巻き戻って 500 になり、空のスラブでは厚みが効かないので同じ答え。あふれの検査を有効にしたビルドなら panic で検出される。"
-
-[[survivor]]
-file = "src/hand.rs"
-function = "eval_slab"
 operator = "0.0→1.0"
 original = "None => 0.0,"
 nth = 1
