@@ -25,7 +25,7 @@ impl Step {
     fn name(&self) -> &'static str {
         match self {
             Self::Cargo(step) => step.name,
-            Self::UnsafeCheck => "unsafe の検査",
+            Self::UnsafeCheck => "unsafe の検査と来歴の記録の検査",
             Self::Overflow => "テスト (整数のあふれの検査つき)",
         }
     }
@@ -122,7 +122,11 @@ fn verify() -> bool {
         println!("== 段 {}/{total}: {} ==", i + 1, step.name());
         let passed = match step {
             Step::Cargo(cargo_step) => run_cargo(cargo_step, &root),
-            Step::UnsafeCheck => run_unsafe_check(None),
+            Step::UnsafeCheck => {
+                let unsafe_passed = run_unsafe_check(None);
+                let provenance_passed = provenance::check(None);
+                unsafe_passed && provenance_passed
+            }
             Step::Overflow => overflow::run(&root),
         };
         if !passed {
