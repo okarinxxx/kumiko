@@ -1,0 +1,17 @@
+[package]
+name = "basic"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata.kumiko.mutation]
+files = ["src/calc.rs", "src/text.rs"]
+test = "checks"
+classification = "mutation/classification.toml"
+
+[workspace]
+
+# 変異の道具が実行ファイルを作るプロファイル (本物のワークスペースの根と同じ形)。
+[profile.checked]
+inherits = "release"
+overflow-checks = true

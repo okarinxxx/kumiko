@@ -1,0 +1,35 @@
+[[survivor]]
+file = "src/search.rs"
+function = "steps"
+operator = "文の削除"
+original = "i += 1;"
+nth = 1
+class = "diverges"
+reason = "i が増えなくなり、ループが終わらない"
+
+[[survivor]]
+file = "src/search.rs"
+function = "steps"
+operator = "<→>="
+original = "while i < n {…}"
+nth = 1
+class = "diverges"
+reason = "i が n 以上のあいだ回り続け、i が増えても n 未満に戻らず、終わらない"
+
+[[survivor]]
+file = "src/search.rs"
+function = "steps"
+operator = "1→0"
+original = "i += 1;"
+nth = 1
+class = "diverges"
+reason = "i が増えなくなり、ループが終わらない"
+
+[[survivor]]
+file = "src/search.rs"
+function = "fib::go"
+operator = "if c→if false"
+original = "if memo[n] != 0 {…}"
+nth = 1
+class = "equivalent"
+reason = "表を引かなくても答えは同じで、遅くなるだけ"

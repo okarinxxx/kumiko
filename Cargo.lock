@@ -129,7 +129,9 @@ version = "0.0.0"
 dependencies = [
  "kumiko-provenance",
  "proc-macro2",
+ "quote",
  "serde_json",
+ "syn",
 ]
 
 [[package]]

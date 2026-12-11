@@ -1,0 +1,44 @@
+[[survivor]]
+file = "src/calc.rs"
+function = "larger"
+operator = ">→>="
+original = "if b > best {…}"
+nth = 1
+class = "equivalent"
+reason = "等しいとき best を b で置いても値が同じ"
+
+[[survivor]]
+file = "src/text.rs"
+function = "unused_helper"
+operator = "+→-"
+original = "a + 1"
+nth = 1
+class = "unreachable"
+reason = "どの検査からも呼ばれない関数"
+
+[[survivor]]
+file = "src/calc.rs"
+function = "product_to"
+operator = "文の削除"
+original = "i += 1;"
+nth = 1
+class = "diverges"
+reason = "i が増えなくなり、ループが終わらない"
+
+[[survivor]]
+file = "src/calc.rs"
+function = "fine"
+operator = ">→>="
+original = "if total > limit {…} else {…}"
+nth = 1
+class = "missed"
+reason = "古い分類。今は fine(5, 5) が捕まえる"
+
+[[survivor]]
+file = "src/calc.rs"
+function = "removed"
+operator = "<→<="
+original = "a < b"
+nth = 1
+class = "equivalent"
+reason = "古い分類。この関数はもう無い"

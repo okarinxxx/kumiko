@@ -1,0 +1,1101 @@
+# 変異検査 (cargo xtask mutate -p nested-partition) の、生き残りと時間切れの分類。
+# 鍵は、ファイル・囲む関数・演算子・囲む文・何個目。class: equivalent (同値) / diverges (終わらない時間切れ) / unreachable (届かない) / missed (見逃し)。 終わると言い切れない時間切れは missed (理由は「時間切れ:」で始める)。
+# reason の先頭の語で、理由の型を分ける。class ごとに許す先頭の語は、xtask/tests/mutate_subject.rs が決める (equivalent は「同値:」、diverges は「終わらない:」、unreachable は「届かない:」、missed は「手の引き方だけが変わる:」「速さだけが変わる:」「時間切れ:」「届く入力を作れなかった:」「同じ答えと見ている:」)。
+
+[[survivor]]
+file = "src/hand.rs"
+function = "cmax"
+operator = "<→<="
+original = "if a < b {…} else {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 2 つの値が等しいときに選ぶ側だけが変わるが、等しい値なので返す数は同じ (符号つきの 0 だけが違いうるが、この後の比べと足し引きは ±0 を区別しない)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "cmin"
+operator = "<→<="
+original = "if b < a {…} else {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 2 つの値が等しいときに選ぶ側だけが変わるが、等しい値なので返す数は同じ (符号つきの 0 だけが違いうるが、この後の比べと足し引きは ±0 を区別しない)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "max2"
+operator = ">→>="
+original = "(Some(x), Some(y)) => Some(if y > x {…} else {…}),"
+nth = 1
+class = "equivalent"
+reason = "同値: 2 つの値が等しいときに選ぶ側だけが変わるが、等しい値なので返す数は同じ (符号つきの 0 だけが違いうるが、この後の比べと足し引きは ±0 を区別しない)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "min2"
+operator = "<→<="
+original = "(Some(x), Some(y)) => Some(if y < x {…} else {…}),"
+nth = 1
+class = "equivalent"
+reason = "同値: 2 つの値が等しいときに選ぶ側だけが変わるが、等しい値なので返す数は同じ (符号つきの 0 だけが違いうるが、この後の比べと足し引きは ±0 を区別しない)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "<Bits as Iterator>::next"
+operator = "文の削除"
+original = "self.0 &= self.0 - 1;"
+nth = 1
+class = "diverges"
+reason = "終わらない: 文 `self.0 &= self.0 - 1` を消すと、マスクの立っているビットが消えず、`for o in Bits(mask)` が同じ最下位ビットを返し続ける。マスクが 0 でない限り (注文の集合は 0 でない)、終わらない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "<Bits as Iterator>::next"
+operator = "-→+"
+original = "self.0 &= self.0 - 1;"
+nth = 1
+class = "diverges"
+reason = "終わらない: `self.0 &= self.0 + 1` は、最下位ビットが 0 のマスク (注文 0 を含まない集合。例: 注文 1 だけ) を変えない。`m & (m + 1) == m` なので、同じビットを返し続けて終わらない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "<Bits as Iterator>::next"
+operator = "1→0"
+original = "self.0 &= self.0 - 1;"
+nth = 1
+class = "diverges"
+reason = "終わらない: `self.0 &= self.0 - 0` は `self.0 &= self.0` で、マスクを変えない。0 でないマスクは同じビットを返し続けて終わらない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "arg_min_orders"
+operator = "0.0→1.0"
+original = "let mut bv = 0.0;"
+nth = 1
+class = "equivalent"
+reason = "同値: `bv` の初期値は、`best.is_none() || v < bv` の `best.is_none()` が真の間は読まれず、最初に `best = Some(o)` と同時に `bv = v` で書き換わる。初期値を読む経路が無い。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "Hand::new"
+operator = "0→1"
+original = "for j in 0..orders {…}"
+nth = 1
+class = "missed"
+reason = "同じ答えと見ている: 仕様は `cant_*` の上三角だけを読み、`Hand::new` は両方を読む。下三角だけにある対は `Instance::unsupported_shape` が構築で止めるので、受け付ける表では下三角が空で、この変異は元と同じ答えになると見ている。同値とは分類していない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "Hand::try_move"
+operator = "文の削除"
+original = "self.dirty.clear();"
+nth = 1
+class = "missed"
+reason = "速さだけが変わる: `dirty` を空にしないと、前の試行で触れたスラブも評価し直す。評価し直した値は同じで (差分の合計に丸めの差が出るだけ)、答えは相対 1e-9 の内で同じ。評価の仕事量だけが増える。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "Hand::rollback"
+operator = "文の削除"
+original = "self.undo_summaries.clear();"
+nth = 1
+class = "equivalent"
+reason = "同値: `rollback` の末尾で `undo_summaries` を空にしなくても、残る記録は (スラブ, 確定した要約) の対である。次の `commit` が空にするまで確定した状態は変わらないので、次の `rollback` が同じ値を書き戻すだけで、要約は変わらない。`full_evaluate` が作り直す要約も、同じ状態を同じ関数で評価した値で、書き戻す値とビット列で等しい。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "Hand::mark_dirty"
+operator = "if c→if true"
+original = "if !self.dirty.contains(&s) {…}"
+nth = 1
+class = "missed"
+reason = "速さだけが変わる: 同じスラブが `dirty` に 2 回入り、2 回評価する。2 回目の値は 1 回目と同じで (合計に丸めの差が出るだけ)、`rollback` は逆順に書き戻して元に戻る。評価の仕事量だけが増える。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "Hand::move_element"
+operator = "<→<="
+original = "let j = b.partition_point(|&x| x < e);"
+nth = 1
+class = "equivalent"
+reason = "同値: 挿入先のブロックに、移す要素 `e` は入っていない (`from` を先に取り除いた後で、同じ要素は 2 つ無い)。`x < e` と `x <= e` は、`x == e` の要素が無いので同じ位置を返す。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0→1"
+original = "if count > 0 && !(single && vl.vo.is_some()) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `count > 1` に変えて外れるのは、製品が 1 つの VP だけ。その VP は `single` が真で、`count <= JOUTORI_MAX` で取り数の表に行があるので `vo` も `Some` になり (表の並びを `Hand::new` の検査が「注文 × 3 + 取り数 − 1」の形に限っていることに依る)、`!(single && vo.is_some())` は偽。もとから `return false` を通らない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if false"
+original = "if alloy_count(sl.orders, &tab.alloy) > 2 {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: スラブの注文の集合 `slab_orders` は全ての SP・USP の注文の集合の和で、合金の種類の数は集合が大きいほど増えない。SP (USP) の合金が 3 種類以上なら、スラブでも 3 種類以上で、同じ段 B の少し後の `slab_alloys_at_most_two` が必ず `false` を返す。間に実行する文は、ビット演算だけで、値を出す前に別の結果を作らない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if false"
+original = "if alloy_count(ul.orders, &tab.alloy) > 2 {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: スラブの注文の集合 `slab_orders` は全ての SP・USP の注文の集合の和で、合金の種類の数は集合が大きいほど増えない。SP (USP) の合金が 3 種類以上なら、スラブでも 3 種類以上で、同じ段 B の少し後の `slab_alloys_at_most_two` が必ず `false` を返す。間に実行する文は、ビット演算だけで、値を出す前に別の結果を作らない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if false"
+original = "if ul.live && ul.orders == 0 {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `ul.live` なら生きた SP があり、その SP には `vl.live` (= `vo` が `Some`) の VP があり、その VP は `order` が `Some` なので、SP の注文の集合のビットが立つ。USP の注文の集合は SP の注文の集合の和で、`ul.orders == 0` にならない。この文は常に偽。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "false→true"
+original = "return false;"
+nth = 6
+class = "equivalent"
+reason = "同値: `ul.live` なら生きた SP があり、その SP には `vl.live` (= `vo` が `Some`) の VP があり、その VP は `order` が `Some` なので、SP の注文の集合のビットが立つ。USP の注文の集合は SP の注文の集合の和で、`ul.orders == 0` にならない。この文は常に偽。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = ">→>="
+original = "if let Some(hw) = v.hot_width && sl.width.is_none_or(|w| hw > w) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 幅が等しいときに代入し直すだけで、代入する値 (`v.hot_width`・`sl.width`・`ul.width`) は、置き換える相手と同じ値。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = ">→>="
+original = "if let Some(w) = sl.width && ul.width.is_none_or(|x| w > x) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 幅が等しいときに代入し直すだけで、代入する値 (`v.hot_width`・`sl.width`・`ul.width`) は、置き換える相手と同じ値。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = ">→>="
+original = "if let Some(w) = ul.width && slab_hw.is_none_or(|x| w > x) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 幅が等しいときに代入し直すだけで、代入する値 (`v.hot_width`・`sl.width`・`ul.width`) は、置き換える相手と同じ値。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0i64→1i64"
+original = "let mut face_cut = 0i64;"
+nth = 1
+class = "equivalent"
+reason = "同値: `slab_orders == 0` のとき、幅 `slab_hw` が無く (`slab_width = 0.0`)、`area`・体積・`need` が 0 になる。そのとき `face_cut` が効くのは `slab_thick` と炉の行の探索だけで、炉の行は `slab_live` が偽なので使われない。`slab_orders != 0` のときは、この初期値が上書きされる。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0.0→1.0"
+original = "None => 0.0,"
+nth = 1
+class = "equivalent"
+reason = "同値: `slab_hw` が無いとき、`slab_live` なら生きた VP に `usplen` の行が無く (幅が無い)、炉の行の探索 (幅 0 の行が無ければ `slab_has_furnace_row`) か VP の行の確認 (`v.live` で `return false`) のどちらかで必ず `false` を返す。`slab_live` でなければ、`area`・`need` が 0 なので、体積は 0 で、`lower = 0.0` なので罰則も 0。幅 1.0 でも同じ答え。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if false"
+original = "if v.live {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 幅 `slab_hw` が無く生きた VP があるとき、その VP の SP も生きていて、`slab_hw` が無いので `defray_row` が `None` のまま、少し後の `sl.live && sl.defray_row.is_none()` が必ず `false` を返す。この早期の return が無くても答えは同じ。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "false→true"
+original = "return false;"
+nth = 11
+class = "missed"
+reason = "届く入力を作れなかった: 届くのは、生きた VP を持つスラブの熱間の幅が全て `None` のとき。元の評価器はここで実行不能と答えるので、初期解には置けず、乱歩で届く表は、注文 0 の幅の対応を `None` にして別の注文と同じスラブに置く 1 通りだけ試した。初期解が他の制約で実行不能になり、作れなかった。届かないとは示していない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if true"
+original = "if sl.orders != 0 {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: SP の注文の集合が空 (`sl.orders == 0`) のとき、この枝を通すと `blade`・`spare` などが `-inf` で入るが、その SP には生きた VP も充填の VP (`filler_vp`) も無く、`step` が `None` なので `copies` は 0、`length`・`weight` は `None` のまま。`-inf` を使う値 (`base` は NaN) は、`length` が `Some` のときだけ使われる出力と USP の足し算に届かない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if true"
+original = "if max_length_lo.is_some() {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `max_length_lo` が `None` なのは SP の注文の集合が空のときだけで、`max2(None, ..)`・`min2(.., None)` はどちらも `None` を返す。`length_min`・`length_max` は `None` のまま。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0.0→1.0"
+original = "sl.length_min = max2(max_length_lo, Some(dmin.unwrap_or(0.0)));"
+nth = 1
+class = "unreachable"
+reason = "届かない: 差が出るのは `length_lo` が 0 のときの隙間だけで (`length_lo` が 0 より大きく 1 未満でも、0.0 と 1.0 の差は `ceil(lm / 10)` で消える)、答えに届くのは SP の基本の長さが 1e-6 以下 (SP の長さが 0) のときだけ。SP の長さ 0 は、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0→1"
+original = "None => 0,"
+nth = 1
+class = "equivalent"
+reason = "同値: `m` が `None` になるのは、`a` か `b` が `None` のとき。`a` は `step` が `None` のとき、`b` は `step`・`base`・`length_max` のどれかが `None` のとき `None` で、そのとき充填の VP が無い。`copies` が読まれるのは `step` (= 充填の VP がある) を使う `length`・`pieces`・出力の `repeat` だけなので、`None` の腕の値は誰にも読まれない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0.0→1.0"
+original = "let mut rep_g = 0.0;"
+nth = 1
+class = "equivalent"
+reason = "同値: `rep_g` の初期値は、`rep_order.is_none() || g > rep_g` の `rep_order.is_none()` が真の間は読まれず、最初に `rep_order = Some(o)` と同時に `rep_g = g` で書き換わる。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if true"
+original = "if ul.orders != 0 {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: USP の注文の集合が空のとき、この枝を通すと `heat`・`spare` が `-inf` で入るが、その USP には充填の SP が無く `per` が `None` なので、`copies` は 0、`hot`・`cold`・`pieces` は `None` のまま。`ul.length_min = Some(-inf)` は `ul.hot` が `Some` のときだけ罰則に使われ、そのとき `hot` は `None`。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "<→<="
+original = "if let Some(x) = v.usplen_normal && normal.is_none_or(|n| x < n) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 等しいときに代入し直すだけで、代入する値は置き換える相手と同じ値 (`normal`・`single`・`length_max`・`count_limit`)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "<→<="
+original = "if let Some(x) = v.usplen_single && single.is_none_or(|n| x < n) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 等しいときに代入し直すだけで、代入する値は置き換える相手と同じ値 (`normal`・`single`・`length_max`・`count_limit`)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = ">→>="
+original = "length_max = Some(if sg > n {…} else {…});"
+nth = 1
+class = "equivalent"
+reason = "同値: 等しいときに代入し直すだけで、代入する値は置き換える相手と同じ値 (`normal`・`single`・`length_max`・`count_limit`)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = ">→>="
+original = "if let Some(g) = gap && g > SUM_SLACK {…}"
+nth = 1
+class = "unreachable"
+reason = "届かない: 答えが変わるのは `gap` が f64 の 1e-6 ちょうどで、充填の SP の長さ (`per`) が決まるときだけ。そのとき `base` は長さ 10 以上の SP を含み 8 以上で、`lm` も 8 以上なので、`lm - base` は 2^-49 の倍数になる。1e-6 は 2^-49 の倍数でないので、ちょうどにならない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "+→-"
+original = "if one_sp && ul.live_count + ul.copies > 1 {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `one_sp` のとき `gap = Some(0.0)` で、`g > SUM_SLACK` が偽なので `a = Some(0.0)`、`b` は 0 以上なので `copies = min(a, b) = 0` (`b` が `None` なら `m` は `None` で 0)。`live_count + 0` と `live_count - 0` は同じ。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "<→<="
+original = "if let Some(cl) = ul.count_limit && count_limit.is_none_or(|x| cl < x) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: 等しいときに代入し直すだけで、代入する値は置き換える相手と同じ値 (`normal`・`single`・`length_max`・`count_limit`)。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0.0→1.0"
+original = "None => 0.0,"
+nth = 2
+class = "equivalent"
+reason = "同値: 炉の行が無いとき `length_min = cmax(3000.0, 0.0)` が `cmax(3000.0, 1.0)` になるが、どちらも 3000.0。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if false"
+original = "let gap = if !slab_live {…} else {…};"
+nth = 1
+class = "equivalent"
+reason = "同値: スラブが生きていないとき、充填の USP が無い (`per` が `None`) ので、`gap` が -1.0 でも -0.0 でも 1.0 でも `a` は `None` か 0.0 で、`copies = min(a, b)` は 0 になる (`b` が `None` でも `m` が `None` で 0)。`gap` は、ほかの所では読まれない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "-x→x"
+original = "-1.0"
+nth = 1
+class = "equivalent"
+reason = "同値: スラブが生きていないとき、充填の USP が無い (`per` が `None`) ので、`gap` が -1.0 でも -0.0 でも 1.0 でも `a` は `None` か 0.0 で、`copies = min(a, b)` は 0 になる (`b` が `None` でも `m` が `None` で 0)。`gap` は、ほかの所では読まれない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "1.0→0.0"
+original = "-1.0"
+nth = 1
+class = "equivalent"
+reason = "同値: スラブが生きていないとき、充填の USP が無い (`per` が `None`) ので、`gap` が -1.0 でも -0.0 でも 1.0 でも `a` は `None` か 0.0 で、`copies = min(a, b)` は 0 になる (`b` が `None` でも `m` が `None` で 0)。`gap` は、ほかの所では読まれない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = ">=→>"
+original = "if gap >= -SUM_SLACK {…}"
+nth = 1
+class = "missed"
+reason = "届く入力を作れなかった: スラブの隙間が -1e-6 ちょうどになる表 (厚み・幅から決まる体積と、USP の体積の浮動小数の一致) を作れなかった。体積の積と差が丸めを挟むので、作り方を見つけていない。届かないとは示していない。`eval_slab` の SP の隙間 (`>=→>`、`g >= -SUM_SLACK`) は、長さだけで決まるので、`edge_micro` で置けた。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "+→-"
+original = "if let Some(cl) = count_limit && slab_live_count + copies > cl {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `copies` は `min(a, b)` で、`b = max(floor(cl - live + 1e-6), 0)` (`cl - live` は整数)。`copies > 0` のときは `live + copies <= cl` で、`live - copies > cl` も偽。`copies == 0` のときは両方が `live > cl` で同じ。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0.0→1.0"
+original = "0.0"
+nth = 1
+class = "unreachable"
+reason = "届かない: `area <= 0` は、幅が無い空のスラブ (`length` は出力に効かない) か、厚み 500 − 2 × 面削り が 0 以下の入力 (面削り 250 以上。題材の表は 1〜8) だけ。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if true"
+original = "if slab_orders != 0 {…}"
+nth = 2
+class = "equivalent"
+reason = "同値: この文は `slab_live` が真のときだけ通る枝の中にあり、スラブが生きていれば注文の集合は空でない。`slab_orders != 0` は常に真。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "if c→if true"
+original = "let repeat = if v.live {…} else {…};"
+nth = 1
+class = "equivalent"
+reason = "同値: この `v` は `v.vo` が `Some` の VP で、`v.live` は `vo.is_some()` と同じ式で決まるので、常に真。偽の腕は通らない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "0→1"
+original = "0"
+nth = 4
+class = "equivalent"
+reason = "同値: この `v` は `v.vo` が `Some` の VP で、`v.live` は `vo.is_some()` と同じ式で決まるので、常に真。偽の腕は通らない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "1.0→0.0"
+original = "usp_penalty += cmax(lm - len, 0.0) / cmax(lm, 1.0);"
+nth = 1
+class = "unreachable"
+reason = "届かない: `lm < 1` かつ `lm - len > 0` には、SP の長さ `len` が 1 未満が要る。SP の長さは 10 の倍数に丸めるので 1 未満は 0 だけで、仕様が 1 本あたりの製品の数を 0 で割って評価できない。"
+
+[[survivor]]
+file = "src/hand.rs"
+function = "eval_slab"
+operator = "1.0→0.0"
+original = "usp_penalty += cmax(lm - hot, 0.0) / cmax(lm, 1.0);"
+nth = 1
+class = "unreachable"
+reason = "届かない: `lm < 1` かつ `lm - hot > 0` には、USP の長さ `hot` が 1 未満が要る。`ul.length_min` が決まる USP は、長さが 10 以上の SP を持つ (長さ 0 の SP は仕様が評価できない) ので、`hot` は 10 以上。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "IndexSet::remove"
+operator = "if c→if false"
+original = "if !self.has(x) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `IndexSet::remove` が呼ばれるのは、要素を取り出して空になったブロック `from` (呼ぶ前に 1 つ以上の要素を持っていた) だけで、`nonempty` は「要素のあるブロック」を `place`・`mv` で保っているので、`x` は必ず入っている。`!self.has(x)` は常に偽。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::new"
+operator = "+→-"
+original = "let blocks = n + 1;"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 写しのブロックの数が n + 1 から n − 1 (n + 0) になり、最後の 2 つ (1 つ) のブロックが写しに置かれない。そのブロックの要素は動かされず、行き先にもならない。評価器の値と状態は、引いた手について仕様と合う。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::new"
+operator = "1→0"
+original = "let blocks = n + 1;"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 写しのブロックの数が n + 1 から n − 1 (n + 0) になり、最後の 2 つ (1 つ) のブロックが写しに置かれない。そのブロックの要素は動かされず、行き先にもならない。評価器の値と状態は、引いた手について仕様と合う。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::new"
+operator = "if c→if false"
+original = "let elems = |l: usize| if l == 0 {…} else {…};"
+nth = 1
+class = "equivalent"
+reason = "同値: `elems(0)` が `n` から `blocks` (= n + 1) になるだけで、0 段の `parent`・`pos` の長さが 1 長くなる。長さは添字の範囲の確認にしか使われず、添字は製品の番号 (n 未満) だけ。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::new"
+operator = "4→3"
+original = "for l in 0..4 {…}"
+nth = 2
+class = "equivalent"
+reason = "同値: スラブの段 (3) の `live_count` は、どこからも読まれない。読むのは `live(l, e)` の `(l - 1) & 3` (l は 3 以下なので最大 2) と、`nested` の `low & 3` (low は最大 2) だけで、3 段目への書き込み (初期化と、2 段目からの再帰の 1 回) を消しても、読む値は変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::adjust_live"
+operator = "if c→if true"
+original = "if l < 3 && (before == 0) != (now == 0) {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: `adjust_live` の再帰の条件 `l < 3 && 反転` を `true` にすると、段 `l` が 4, 5, ... と増えながら、毎回 `parent[(l + 1) & 3][b]` を引いて自分を呼び続ける。抜ける条件が無く、抜けられるのは添字外れの panic (検出される) だけ。panic しない入力では終わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::adjust_live"
+operator = "&&→||"
+original = "if l < 3 && (before == 0) != (now == 0) {…}"
+nth = 1
+class = "missed"
+reason = "時間切れ:`adjust_live` の再帰の条件が `l < 3 || 反転` になり、3 段以上でも反転するたびに続く。終わらないと言い切れない。最初の走りで、単独で上限 570 秒まで待っても終わらなかった。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::adjust_live"
+operator = "<→>="
+original = "if l < 3 && (before == 0) != (now == 0) {…}"
+nth = 1
+class = "missed"
+reason = "時間切れ:`adjust_live` が 3 段以上でしか再帰せず、0〜2 段の生きた要素の数が更新されない。引ける手が尽きて `draw` が終わらなくなるかもしれないが、言い切れない。最初の走りで、単独で上限 570 秒まで待っても終わらなかった。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::adjust_live"
+operator = "3→2"
+original = "if l < 3 && (before == 0) != (now == 0) {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: スラブの段 (3) の `live_count` は、どこからも読まれない。読むのは `live(l, e)` の `(l - 1) & 3` (l は 3 以下なので最大 2) と、`nested` の `low & 3` (low は最大 2) だけで、3 段目への書き込み (初期化と、2 段目からの再帰の 1 回) を消しても、読む値は変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "Mirror::adjust_live"
+operator = "1→0"
+original = "self.adjust_live(l + 1, p, if now > 0 {…} else {…});"
+nth = 1
+class = "missed"
+reason = "時間切れ:`adjust_live` が同じ段へ再帰する (`l + 0`)。反転が続く限り終わらないが、終わらないと言い切れない。最初の走りで、単独で上限 570 秒まで待っても終わらなかった。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→<="
+original = "let (kind, ok) = if r < 4.0 {…} else if r < 4.3 {…} else {…};"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→<="
+original = "let (shape, ok) = if k < 0.43 {…} else if k < 0.86 {…} else if k < 0.96 {…} else if k < 0.98 {…} els…"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→<="
+original = "let (shape, ok) = if k < 0.43 {…} else if k < 0.86 {…} else if k < 0.96 {…} else if k < 0.98 {…} els…"
+nth = 2
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→<="
+original = "let (shape, ok) = if k < 0.43 {…} else if k < 0.86 {…} else if k < 0.96 {…} else if k < 0.98 {…} els…"
+nth = 3
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→<="
+original = "let (shape, ok) = if k < 0.43 {…} else if k < 0.86 {…} else if k < 0.96 {…} else if k < 0.98 {…} els…"
+nth = 4
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→>="
+original = "let (shape, ok) = if k < 0.43 {…} else if k < 0.86 {…} else if k < 0.96 {…} else if k < 0.98 {…} els…"
+nth = 4
+class = "missed"
+reason = "手の引き方だけが変わる: 2 つの枝の条件を入れ替える形で、どちらの枝も同じ確率 (2% と 2%、30% と 30%) で引かれる。分布は同じで、同じ種の手の列だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→<="
+original = "let (kind, ok) = if r < 4.0 {…} else if r < 4.3 {…} else {…};"
+nth = 2
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::draw"
+operator = "<→>="
+original = "let (kind, ok) = if r < 4.0 {…} else if r < 4.3 {…} else {…};"
+nth = 2
+class = "missed"
+reason = "手の引き方だけが変わる: 2 つの枝の条件を入れ替える形で、どちらの枝も同じ確率 (2% と 2%、30% と 30%) で引かれる。分布は同じで、同じ種の手の列だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::pick_nonempty_except"
+operator = "if c→if false"
+original = "if b != a {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: `pick_nonempty_except` の抜ける条件 `b != a` を `false` にすると、`loop` を return で抜けられない。呼ばれた時点で終わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::pick_empty"
+operator = "if c→if false"
+original = "if !self.m.nonempty[l & 3].has(b) {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: `pick_empty` の抜ける条件 `!has(b)` を `false` にすると、`loop` を return で抜けられない。分割か、空でないブロックが 1 つの併合で呼ばれた時点で終わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "0→1"
+original = "for _ in 0..REDRAW {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引き直しの回数が 100 から 99 になる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "if c→if true"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 挿入の行き先を、空のブロックと空でないブロックのどちらにするかの選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "if c→if false"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 挿入の行き先を、空のブロックと空でないブロックのどちらにするかの選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "&&→||"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 挿入の行き先を、空のブロックと空でないブロックのどちらにするかの選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "!x→x"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 挿入の行き先を、空のブロックと空でないブロックのどちらにするかの選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "0.2→0.0"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 行き先に空のブロックを引いた時に、そのまま空のブロックへ入れる割合が 2 割から 0 になる (`rng.unit() >= 0.0` は常に真で、必ず空でないブロックを引き直す)。データを足す前の最初の走りでは、網羅の表のマスが 1 つ最小の回数に届かなくなって落ちていた。データを足した今は、どのマスも届くので落ちない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "3→2"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 挿入の行き先を、空のブロックと空でないブロックのどちらにするかの選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = ">=→>"
+original = "if !self.m.nonempty[l & 3].has(to) && rng.unit() >= 0.2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 手の種類を決める閾値の `<` と `<=` の違い。乱数が閾値とちょうど等しい (確率 2^-53 ほど) ときだけ違い、分布は事実上変わらない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "if c→if true"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 空でないブロックの数が 2 のときの扱い (行き先を空のブロックにするか、引き直すか) が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "if c→if false"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 挿入の、空でないブロックが 2 つ未満のときの早期の `return false` を外すと、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、`b != a` を満たす `b` が無く、その `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "<→<="
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 空でないブロックの数が 2 のときの扱い (行き先を空のブロックにするか、引き直すか) が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "<→>="
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 条件を `len >= 2` にすると、空でないブロックが 1 つの段では早期の return を通らず、`pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "3→2"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::insert"
+operator = "2→1"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 条件を `len < 1` にすると、空でないブロックが 1 つの段で早期の return を通らず、`pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "if c→if false"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 入れ替えの、空でないブロックが 2 つ未満のときの早期の `return false` を外すと、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "<→<="
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 空でないブロックの数が 2 のときの扱い (行き先を空のブロックにするか、引き直すか) が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "<→>="
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 条件を `len >= 2` にすると、空でないブロックが 1 つの段では早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "3→2"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと早期の return を通らず、`pick_nonempty_except` の `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "2→1"
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "diverges"
+reason = "終わらない: 条件を `len < 1` にすると、空でないブロックが 1 つの段で早期の return を通らず、`pick_nonempty_except` の `loop` (候補が `a` だけ) を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "0→1"
+original = "for _ in 0..REDRAW {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引き直しの回数が 100 から 99 になる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::swap"
+operator = "||→&&"
+original = "if !(self.m.live(l, x) || self.m.live(l, y)) {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 動かす要素が生きているか (製品を持つか) の確認の仕方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = "0→1"
+original = "for _ in 0..REDRAW {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引き直しの回数が 100 から 99 になる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = "if c→if true"
+original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
+nth = 1
+class = "diverges"
+reason = "終わらない: 併合の行き先を常に `pick_nonempty_except` にすると、空でないブロックが 1 つの段 (本来は `pick_empty`) で、候補が `a` だけの `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = "if c→if false"
+original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
+nth = 1
+class = "diverges"
+reason = "終わらない: 併合の行き先を常に `pick_empty` にすると、空のブロックが 1 つも無い段で `loop` を抜けられない。初期解は、VP 以外の段の全てのブロックが空でない (SP・USP・スラブ `i` が VP `i` を 1 つずつ持つ)。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = ">=→>"
+original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 空でないブロックの数が 2 のときの扱い (行き先を空のブロックにするか、引き直すか) が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = ">=→<"
+original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
+nth = 1
+class = "diverges"
+reason = "終わらない: 条件を `len < 2` に反転すると、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = "3→2"
+original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
+nth = 1
+class = "diverges"
+reason = "終わらない: 空でないブロックの数を別の段 (`l & 2`) で数える。本来の段が 1 つだけのとき、別の段の数が 2 以上だと `pick_nonempty_except` を呼び、候補が `a` だけの `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = "2→1"
+original = "let to = if self.m.nonempty[l & 3].items.len() >= 2 {…} else {…};"
+nth = 1
+class = "diverges"
+reason = "終わらない: 条件を `len >= 1` にすると、空でないブロックが 1 つの段で `pick_nonempty_except` を呼ぶ。候補が `a` だけで、その `loop` を抜けられない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::merge"
+operator = "false→true"
+original = "false"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引けなかったときに `false` を返す所が `true` になり、手を何も動かさないまま「引けた」ことになる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::split"
+operator = "if c→if false"
+original = "if self.m.nonempty[l & 3].items.len() == self.m.blocks {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 全てのブロックが空でない段 (どのブロックも要素が 1 つ) で、分割が `false` を返す手前の確認を外す。結果は同じ `false` だが、乱数を引く回数が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::split"
+operator = "3→2"
+original = "if self.m.nonempty[l & 3].items.len() == self.m.blocks {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 全てのブロックが空でない段 (どのブロックも要素が 1 つ) で、分割が `false` を返す手前の確認を外す。結果は同じ `false` だが、乱数を引く回数が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::split"
+operator = "0→1"
+original = "for _ in 0..REDRAW {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引き直しの回数が 100 から 99 になる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::split"
+operator = "0→1"
+original = "for i in 0..s {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 分割で動かす要素の数と選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::split"
+operator = "文の削除"
+original = "self.scratch.swap(i, j);"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 分割で動かす要素の数と選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::dissolve"
+operator = "<→<="
+original = "if self.m.nonempty[l & 3].items.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 解消の行き先の選び方が変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::dissolve"
+operator = "0→1"
+original = "for _ in 0..REDRAW {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引き直しの回数が 100 から 99 になる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::dissolve"
+operator = "false→true"
+original = "false"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 引けなかったときに `false` を返す所が `true` になり、手を何も動かさないまま「引けた」ことになる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "文の削除"
+original = "self.parents.clear();"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: `parents` を空にしないと、前の呼び出しで入れた古い親が残る。古い親は、今の `kids`・`live_count` で調べ直されるので、生きた子が無ければ何も積まない。重複した親は、`own` に同じ子を 2 度積むが、2 度目は 1 度目で空になった子なので動かす要素が無い。動かす要素・先の決まりは変わらず、親の選ばれやすさ (と乱数の消費) だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "3→2"
+original = "for &c in self.m.kids[u & 3][k as usize].iter() {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親の候補 (`parents`) に入れる条件だけが変わる。動かす子・先の子を積む後ろの 2 つの繰り返しは、元のままの条件で調べ直すので、動かす要素と先の決まりは変わらない。どの親が動かす側・先になるかの選ばれ方だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = ">→<="
+original = "if self.m.live_count[low & 3][c as usize] > 0 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親の候補 (`parents`) に入れる条件だけが変わる。動かす子・先の子を積む後ろの 2 つの繰り返しは、元のままの条件で調べ直すので、動かす要素と先の決まりは変わらない。どの親が動かす側・先になるかの選ばれ方だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "3→2"
+original = "if self.m.live_count[low & 3][c as usize] > 0 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親の候補 (`parents`) に入れる条件だけが変わる。動かす子・先の子を積む後ろの 2 つの繰り返しは、元のままの条件で調べ直すので、動かす要素と先の決まりは変わらない。どの親が動かす側・先になるかの選ばれ方だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "0→1"
+original = "if self.m.live_count[low & 3][c as usize] > 0 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親の候補 (`parents`) に入れる条件だけが変わる。動かす子・先の子を積む後ろの 2 つの繰り返しは、元のままの条件で調べ直すので、動かす要素と先の決まりは変わらない。どの親が動かす側・先になるかの選ばれ方だけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "if c→if false"
+original = "if self.parents.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親が 1 つのときの早期の `return false` を外す。親が 1 つなら `others` が空で、少し後の `others.is_empty()` が同じ `false` を返す。親が 0 個にはならない (生きた製品はどこかの親の下にある)。違いは `rng.below(1)` が乱数を 1 つ消費することだけ。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "<→<="
+original = "if self.parents.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親がちょうど 2 つのときに動かさない (`len <= 2` で `false`)。親が 3 つ以上のときの手は変わらない。親が 2 つのとき手を引けなくなるだけで、引ける手の決まりは破れない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "2→1"
+original = "if self.parents.len() < 2 {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 親が 1 つのときの早期の `return false` を外す。親が 1 つなら `others` が空で、少し後の `others.is_empty()` が同じ `false` を返す。親が 0 個にはならない (生きた製品はどこかの親の下にある)。違いは `rng.below(1)` が乱数を 1 つ消費することだけ。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "if c→if false"
+original = "if self.others.is_empty() {…}"
+nth = 1
+class = "equivalent"
+reason = "同値: `parents` に入る条件 (子 `c` の `live_count > 0`) と、`others` へ積む条件が同じ式で、`parents.len() >= 2` を通れば、`target` 以外の親が 1 つ以上あり、その親は生きた子を 1 つ以上持つ。`others` は必ず空でない。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "false→true"
+original = "return false;"
+nth = 2
+class = "missed"
+reason = "手の引き方だけが変わる: 引けなかったときに `false` を返す所が `true` になり、手を何も動かさないまま「引けた」ことになる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "if c→if true"
+original = "if self.m.live_count[low & 3][alt as usize] < self.m.live_count[low & 3][to as usize] {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 先のブロックを、2 つの候補のうち生きた要素が少ない方にそろえる所だけが変わる (候補の選び直し・比べ・段の添字)。動かす要素と、先が別の親の下の生きたブロックである決まりは変わらず、先の偏りだけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "if c→if false"
+original = "if self.m.live_count[low & 3][alt as usize] < self.m.live_count[low & 3][to as usize] {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 先のブロックを、2 つの候補のうち生きた要素が少ない方にそろえる所だけが変わる (候補の選び直し・比べ・段の添字)。動かす要素と、先が別の親の下の生きたブロックである決まりは変わらず、先の偏りだけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "<→<="
+original = "if self.m.live_count[low & 3][alt as usize] < self.m.live_count[low & 3][to as usize] {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 先のブロックを、2 つの候補のうち生きた要素が少ない方にそろえる所だけが変わる (候補の選び直し・比べ・段の添字)。動かす要素と、先が別の親の下の生きたブロックである決まりは変わらず、先の偏りだけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "<→>="
+original = "if self.m.live_count[low & 3][alt as usize] < self.m.live_count[low & 3][to as usize] {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 先のブロックを、2 つの候補のうち生きた要素が少ない方にそろえる所だけが変わる (候補の選び直し・比べ・段の添字)。動かす要素と、先が別の親の下の生きたブロックである決まりは変わらず、先の偏りだけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "3→2"
+original = "if self.m.live_count[low & 3][alt as usize] < self.m.live_count[low & 3][to as usize] {…}"
+nth = 1
+class = "missed"
+reason = "手の引き方だけが変わる: 先のブロックを、2 つの候補のうち生きた要素が少ない方にそろえる所だけが変わる (候補の選び直し・比べ・段の添字)。動かす要素と、先が別の親の下の生きたブロックである決まりは変わらず、先の偏りだけが変わる。"
+
+[[survivor]]
+file = "src/moves.rs"
+function = "MoveGen::nested"
+operator = "3→2"
+original = "if self.m.live_count[low & 3][alt as usize] < self.m.live_count[low & 3][to as usize] {…}"
+nth = 2
+class = "missed"
+reason = "手の引き方だけが変わる: 先のブロックを、2 つの候補のうち生きた要素が少ない方にそろえる所だけが変わる (候補の選び直し・比べ・段の添字)。動かす要素と、先が別の親の下の生きたブロックである決まりは変わらず、先の偏りだけが変わる。"

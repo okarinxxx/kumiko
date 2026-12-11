@@ -3,6 +3,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
+/// 注文ごとの取り数の行の数 (取り数 1・2・3)。`hand.rs` の `JOUTORI_MAX` と同じ値。
+const JOUTORI_PER_ORDER: usize = 3;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError {
     pub file: String,
@@ -135,6 +138,72 @@ pub struct Instance {
     /// 初期の分割。段ごと (製品→VP・VP→SP・SP→USP・USP→スラブ) に、ブロックごとの要素の並び。
     pub partition: [Vec<Vec<usize>>; 4],
     pub unit: f64,
+}
+
+impl Instance {
+    /// 評価器が前提にする形の外なら、その理由を返す。この形の外では、仕様と評価器の答えが食い違う (仕様が評価できない場合を含む)。
+    ///
+    /// 最初に取り数の表の並びを確かめる。後の検査は、取り数の行を位置から注文へ割るので、この並びを前提にする。
+    ///
+    /// - 取り数の表が、注文ごとに取り数 1・2・3 の 3 行がこの順に並ぶ形でない。評価器は行を位置で引くので、仕様と違う行を引く。
+    /// - 幅の対応がある (注文, 注文) の対で、取り数の行の熱間の幅が無い。そのスラブの熱間の幅が無くなり、仕様は、
+    ///   USP の製品の数を体積 0 で割って評価できない。評価器は実行可能と答える。
+    /// - 同じ SP・USP・スラブに載せられない注文の対の表 (`cant_sp`・`cant_usp`・`cant_slab`) に、0 でも 1 でもないセルがある。
+    ///   仕様は上三角の和が 0 を超えるかで判定し、評価器は正のセルが 1 つあれば止めるので、正と負が打ち消し合うと答えが分かれる。
+    /// - 同じ表で、対が下三角 (行が後の注文) にだけある。仕様は上三角 (行が先の注文) だけを読み、評価器は両方を読む。
+    #[must_use]
+    pub fn unsupported_shape(&self) -> Option<String> {
+        let orders = self.orders;
+        let per_order = JOUTORI_PER_ORDER;
+        let rows_in_order = self.vo_types == orders * per_order
+            && self.vo_order.len() == self.vo_types
+            && self.vo_joutori.len() == self.vo_types
+            && (0..self.vo_types).all(|vo| {
+                self.vo_order[vo] == vo / per_order
+                    && self.vo_joutori[vo] == (vo % per_order) as i64 + 1
+            });
+        if !rows_in_order {
+            return Some(
+                "取り数の表は、注文ごとに取り数 1・2・3 の 3 行が、この順に並ぶ形だけ (vo_types・vo_order・vo_joutori がその形でない)"
+                    .to_owned(),
+            );
+        }
+        for vo in 0..self.vo_types {
+            for order in 0..orders {
+                let aligned = self.align_width[vo / per_order * orders + order].is_some();
+                if aligned && self.vo_hot_width[vo * orders + order].is_none() {
+                    return Some(format!(
+                        "取り数の行 {vo} の熱間の幅 vo_hot_width が、幅の対応のある注文 {order} の列で無い"
+                    ));
+                }
+            }
+        }
+        let tables = [
+            ("cant_sp", &self.cant_sp),
+            ("cant_usp", &self.cant_usp),
+            ("cant_slab", &self.cant_slab),
+        ];
+        for (name, table) in tables {
+            for first in 0..orders {
+                for later in first + 1..orders {
+                    for (row, column) in [(first, later), (later, first)] {
+                        let cell = table[row * orders + column];
+                        if cell != 0 && cell != 1 {
+                            return Some(format!(
+                                "{name} のセル {name}[{row}][{column}] が {cell} で、0 でも 1 でもない"
+                            ));
+                        }
+                    }
+                    if table[later * orders + first] > 0 && table[first * orders + later] <= 0 {
+                        return Some(format!(
+                            "{name} の注文 {later} と注文 {first} の対が、下三角 ({name}[{later}][{first}]) にだけある"
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
 }
 
 struct Reader<'a> {
