@@ -219,6 +219,7 @@ fn run_coverage(context: &Context) -> Result<Outcome, String> {
         fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     }
     let _ = fs::remove_file(&lcov_path);
+    clean_coverage_build(context)?;
 
     let mut command = tools::command(&context.root, &tools::LLVM_COV);
     command
@@ -262,6 +263,20 @@ fn run_coverage(context: &Context) -> Result<Outcome, String> {
     let findings = coverage::findings(&report, held);
     print_findings(&findings);
     Ok(coverage::outcome(&report, &findings))
+}
+
+fn clean_coverage_build(context: &Context) -> Result<(), String> {
+    let mut command = tools::command(&context.root, &tools::LLVM_COV);
+    command.arg("clean");
+    if run_tool(&mut command, "cargo llvm-cov clean")?.success() {
+        return Ok(());
+    }
+    Err(
+        "cargo llvm-cov clean が失敗しました。前の実行のビルドが残ると、消えたテストの古い実行ファイルが\
+         集計に入り、通らない関数が増えて見えます。上の出力を読み、ビルドのフォルダを使っているプロセスを\
+         止めてから、もう一度走らせてください"
+            .to_string(),
+    )
 }
 
 fn run_mutants(context: &Context) -> Result<Outcome, String> {
