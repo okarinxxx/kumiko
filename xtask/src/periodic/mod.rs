@@ -67,7 +67,10 @@ fn source_dirs(foundation: &[CrateInfo]) -> Vec<SourceDir> {
         .iter()
         .map(|krate| SourceDir {
             krate: krate.name.clone(),
-            dir: format!("{}/src", krate.dir),
+            dir: Path::new(&krate.dir)
+                .join("src")
+                .to_string_lossy()
+                .replace('\\', "/"),
         })
         .collect()
 }
@@ -111,10 +114,9 @@ fn is_foundation_crate_of_this_workspace(
     ) else {
         return false;
     };
-    dependency["source"].is_null()
-        && foundation.iter().any(|krate| {
-            krate.name == name && Path::new(path) == Path::new(workspace_root).join(&krate.dir)
-        })
+    foundation.iter().any(|krate| {
+        krate.name == name && Path::new(path) == Path::new(workspace_root).join(&krate.dir)
+    })
 }
 
 impl Context {
